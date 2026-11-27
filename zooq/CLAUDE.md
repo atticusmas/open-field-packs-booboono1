@@ -9,7 +9,7 @@ This is an open-field pack. It is built with the tools and headers of the open-f
 - **Say what was tried.** Report what was built, what ran on the unit and what did not. A Mac test or a build is never proof that the unit works.
 - **Never change the unit.** the owner copies every pack and sends log zips from `~/Downloads`. Ask before any step that touches the unit.
 - Never push or publish, and never open a pull request (including a catalog listing), unless asked.
-- Never edit generated files: `eq_tables.h` comes from `gen_tables.py`, and `eq_card.s` comes from `pack_build.py card`.
+- Never edit generated files: `eq_tables.h` comes from `gen_tables.py`, `eq_glyphs.h` comes from `gen_glyphs.py`, and `eq_card.s` comes from `pack_build.py card`.
 - Audio thread: no float, no 64-bit multiply, no division by a variable, 1 KiB of stack, no logging, no waiting. Frame function: return quickly, and never write a file while disk mode is open.
 - Use `python3.12 -I` for open-field's tools, run from `~/open-field`.
 
@@ -28,6 +28,18 @@ rm -f ~/open-field-eq/out/eq.pack && python3.12 -I tools/pack_build.py build3 --
 ```bash
 clang++ -std=c++14 -O2 -Wall -o /tmp/eq_tests ~/open-field-eq/tests.cpp && /tmp/eq_tests
 ```
+
+```bash
+clang++ -std=c++14 -O2 -Wall -o /tmp/eq_page_tests ~/open-field-eq/tests_page.cpp && /tmp/eq_page_tests
+```
+
+`tests_page.cpp` also takes `--preview DIR`, which writes `rest.ppm` and `rest@2x.ppm` there: DIR is in the session scratchpad directory, never in a repository.
+
+```bash
+python3.12 -I ~/open-field-eq/gen_glyphs.py
+```
+
+That writes `eq_glyphs.h`. `NUMERAL_STROKE` in `gen_glyphs.py` sets the numerals' weight: change that one line and run it again.
 
 ```bash
 python3.12 -I tools/publish_check.py --forms-only ~/open-field-eq
