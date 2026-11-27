@@ -3,8 +3,8 @@
 // the page looks right or works on the unit.
 //
 //   clang++ -std=c++14 -O2 -Wall -o /tmp/eq_page_tests tests_page.cpp && /tmp/eq_page_tests
-//   /tmp/eq_page_tests --preview DIR      also writes DIR/rest.ppm and DIR/rest@2x.ppm (DIR: the session's scratch
-//                                         folder, never inside a repository)
+//   /tmp/eq_page_tests --preview DIR      also writes DIR/rest.ppm, board.ppm, off-band.ppm and effect-off.ppm, each
+//                                         with an @2x twin (DIR: the session's scratch folder, never inside a repository)
 //
 // Each check prints one line ending PASS or FAIL; the program prints "N failure(s)" and answers N.
 #include <cstdarg>
@@ -85,37 +85,61 @@ static MacSink sink;
 
 static const u32 STEP_LEAST[4] = { 14, 48, 48, 159 }, STEP_MOST[4] = { 111, 222, 222, 231 };
 static const int STEP_FIRST[4] = { 56, 111, 159, 207 };
+static const u32 KIND_FIRST[4] = { EQ_LSHELF, EQ_BELL, EQ_BELL, EQ_HSHELF };   // the kinds of the first settings
+// The kinds each band offers, as the pack's eq.cpp lists them (the order press and turn steps through).
+static const u32 OFFERS[4][6] = { { EQ_LSHELF, EQ_HP6, EQ_HP12, EQ_HP24, EQ_HP36, EQ_NOTCH },
+                                  { EQ_BELL, EQ_NOTCH, EQ_BPASS, EQ_LSHELF, 0, 0 },
+                                  { EQ_BELL, EQ_NOTCH, EQ_BPASS, EQ_HSHELF, 0, 0 },
+                                  { EQ_HSHELF, EQ_LP6, EQ_LP12, EQ_LP24, EQ_LP36, EQ_NOTCH } };
+static const u32 OFFERED[4] = { 6, 4, 4, 6 };
 
 static u32 held(int v, u32 least, u32 most) { return v < (int)least ? least : v > (int)most ? most : (u32)v; }
 
-// A page of the four bands at the given heard values (steps; a heard value outside a band's range is held to it, as the
-// pack's paint() does before eq_hz_of), or with nothing heard when `heard` is 0.
-static EqPageIn page_at(const int steps[4], const u32 heard[4]) {
+// A page of the four bands at the given kinds and heard values (steps; a heard value outside a band's range is held to
+// it, as the pack's paint() does before eq_hz_of), or with nothing heard when `heard` is 0.
+static EqPageIn page_kinds(const u32 kinds[4], const int steps[4], const u32 heard[4]) {
     EqPageIn page;
     page.effect_off = 0;
     for (u32 b = 0; b < 4u; ++b) {
         EqCornerIn& c = page.band[b];
-        c.kind = EQ_BELL; c.q = 1; c.gain = EQ_GAIN_ZERO; c.off = 0; c.readout = 0;
+        c.kind = kinds[b]; c.q = 1; c.gain = EQ_GAIN_ZERO; c.off = 0; c.readout = 0;
         c.heard = heard ? heard[b] : 1u;
         c.hz = c.heard ? eq_hz_of(held(steps[b], STEP_LEAST[b], STEP_MOST[b])) : 0u;
     }
     return page;
 }
 
+static EqPageIn page_at(const int steps[4], const u32 heard[4]) { return page_kinds(KIND_FIRST, steps, heard); }
+
+static void note_scene();
+
 static void paint(const EqPageIn& page) {
     sink.reset();
     eq_paint_page(sink, page);
+    note_scene();
 }
 
-// The ink of the masks in one corner of the page: the region a corner's numeral stands in.
+// The ink of the masks in one corner of the page: a corner holds the masks that start left of x 120 (the left ones) or
+// from x 360 (the right ones), above row 120 (the top ones) or from it. A part of it: the label rows, the numeral rows
+// or the unit rows (the rows of the top corner; the bottom ones are EQ_ROW_STEP lower), or all.
 struct Ink { int any, x0, y0, x1, y1, masks, boxes; };   // x1 and y1 exclusive
+enum { PART_LABEL, PART_NUMERAL, PART_UNIT, PART_ALL };
 
-static Ink ink_of(u32 band) {
-    Ink k = { 0, 0, 0, 0, 0, 0, 0 };
+static bool in_part(const Call& c, u32 band, int part) {
     u32 right = eq_corner_right(band), bottom = eq_corner_bottom(band);
+    if (c.is_box && c.y == (int)EQ_GROUND_Y) return false;   // the ground line is no corner's
+    if (c.x >= 120 && c.x < 360) return false;
+    if ((c.x >= 360) != (right != 0) || (c.y >= 120) != (bottom != 0)) return false;
+    int ry = c.y - (bottom ? (int)EQ_ROW_STEP : 0);
+    int at = ry < 40 ? PART_LABEL : ry < 82 ? PART_NUMERAL : PART_UNIT;
+    return part == PART_ALL || part == at;
+}
+
+static Ink ink_of(u32 band, int part) {
+    Ink k = { 0, 0, 0, 0, 0, 0, 0 };
     for (int i = 0; i < sink.count; ++i) {
         const Call& c = sink.calls[i];
-        if ((c.x >= (int)EQ_MIDDLE_X) != (right != 0) || (c.y >= 120) != (bottom != 0)) continue;
+        if (!in_part(c, band, part)) continue;
         if (c.is_box) { ++k.boxes; continue; }
         ++k.masks;
         if (!k.any || c.x < k.x0) k.x0 = c.x;
@@ -157,14 +181,34 @@ static bool write_ppm(const char* path, int scale) {
     return std::fclose(f) == 0;
 }
 
+// The picture in `sink`, written as NAME.ppm and NAME@2x.ppm in `dir`.
+static void write_both(const char* dir, const char* name) {
+    char one[512], two[512];
+    std::snprintf(one, sizeof one, "%s/%s.ppm", dir, name);
+    std::snprintf(two, sizeof two, "%s/%s@2x.ppm", dir, name);
+    bool ok = write_ppm(one, 1) && write_ppm(two, 2);
+    check("P.", ok, "preview written to %s and %s", one, two);
+}
+
 static void preview(const char* dir) {
     int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
     paint(page_at(steps, 0));
-    char one[512], two[512];
-    std::snprintf(one, sizeof one, "%s/rest.ppm", dir);
-    std::snprintf(two, sizeof two, "%s/rest@2x.ppm", dir);
-    bool ok = write_ppm(one, 1) && write_ppm(two, 2);
-    check("P.", ok, "preview written to %s and %s", one, two);
+    write_both(dir, "rest");
+    // Board N's own example: LOW SHELF 120 HZ, BELL 400 HZ, BELL 2.5 KHZ, HIGH SHELF 8 KHZ.
+    EqPageIn board = page_at(steps, 0);
+    static const u32 BOARD_HZ[4] = { 120, 400, 2500, 8000 };
+    for (u32 b = 0; b < 4u; ++b) board.band[b].hz = BOARD_HZ[b];
+    paint(board);
+    write_both(dir, "board");
+    // Blue switched off by a hold; the whole effect switched off.
+    EqPageIn off = page_at(steps, 0);
+    off.band[0].off = 1;
+    paint(off);
+    write_both(dir, "off-band");
+    off = page_at(steps, 0);
+    off.effect_off = 1;
+    paint(off);
+    write_both(dir, "effect-off");
 }
 
 // ---------------------------------------------------------------- the checks
@@ -180,7 +224,7 @@ static void checks_numerals() {
     }
     paint(page_at(first, 0));
     for (u32 b = 0; b < 4u; ++b) {
-        Ink k = ink_of(b);
+        Ink k = ink_of(b, PART_NUMERAL);
         bool bottom = eq_corner_bottom(b) != 0, right = eq_corner_right(b) != 0;
         int top_row = bottom ? 166 : 48, last_row = bottom ? 195 : 77;
         bool x_ok = right ? k.x1 == 458 : k.x0 == 22;
@@ -195,7 +239,7 @@ static void checks_numerals() {
     paint(page_at(first, none));
     const EqGlyph* dash = eq_glyph(EQ_FACE_BIG, '-');
     for (u32 b = 0; b < 4u; ++b) {
-        Ink k = ink_of(b);
+        Ink k = ink_of(b, PART_NUMERAL);
         bool right = eq_corner_right(b) != 0;
         bool x_ok = right ? k.x1 == 458 : k.x0 == 22;
         check("4.", k.masks == 1 && k.boxes == 0 && x_ok && k.x1 - k.x0 == (int)dash->w,
@@ -281,7 +325,7 @@ static void checks_placement() {
             steps[b] = picks[k];
             paint(page_at(steps, 0));
             const char* t = numeral_of(text, picks[k], b);
-            Ink ink = ink_of(b);
+            Ink ink = ink_of(b, PART_NUMERAL);
             bool bottom = eq_corner_bottom(b) != 0, right = eq_corner_right(b) != 0;
             int top_row = bottom ? 166 : 48, last_row = bottom ? 195 : 77;
             bool ok = ink.any && (right ? ink.x1 == 458 : ink.x0 == 22) && ink.y0 == top_row && ink.y1 - 1 == last_row &&
@@ -306,7 +350,7 @@ static void checks_placement() {
         u32 heard[4] = { 1, 1, 1, 1 };
         heard[b] = 0;
         paint(page_at(first, heard));
-        Ink ink = ink_of(b);
+        Ink ink = ink_of(b, PART_NUMERAL);
         check("L.", ink.masks == 1 && ink.boxes == 0, "%s with nothing heard while the others are: %d mask(s) (the dash), %d box(es)", CORNER[b], ink.masks, ink.boxes);
     }
     // Ordering: the corners never overlap, so the painting order cannot change the picture (all four at their widest).
@@ -323,20 +367,272 @@ static void checks_placement() {
           widest[0], widest[1], widest[2], widest[3], overlaps);
 }
 
+// ---------------------------------------------------------------- corners at rest, palette, adjacency
+
+static MacSink other;      // a second picture, for what one text paints alone
+
+// Does the part of the corner painted in `sink` hold exactly the masks of `text` painted alone in `face` and `colour`
+// (the same rectangles, in the same order, in the same colour)?
+static bool part_is(u32 band, int part, const EqFace& face, const char* text, int baseline, unsigned colour) {
+    other.reset();
+    eq_text_at(other, face, text, eq_corner_right(band), baseline, colour);
+    int n = 0;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        if (!in_part(c, band, part)) continue;
+        if (n >= other.count) return false;
+        const Call& e = other.calls[n++];
+        if (c.is_box != e.is_box || c.x != e.x || c.y != e.y || c.w != e.w || c.h != e.h || c.colour != e.colour) return false;
+    }
+    return n == other.count;
+}
+
+static void checks_corners() {
+    // C. the first settings at rest (LOW SHELF, BELL, BELL, HIGH SHELF at steps 56, 111, 159, 207).
+    int first[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    static const char* const LABEL[4] = { "LOW SHELF", "BELL", "BELL", "HIGH SHELF" };
+    static const char* const NUMERAL[4] = { "101", "494", "2", "7.9" };
+    static const char* const UNIT[4] = { "HZ", "HZ", "KHZ", "KHZ" };
+    paint(page_at(first, 0));
+    for (u32 b = 0; b < 4u; ++b) {
+        int step = eq_corner_bottom(b) ? (int)EQ_ROW_STEP : 0;
+        bool label = part_is(b, PART_LABEL, EQ_FACE_LABEL, LABEL[b], (int)EQ_LABEL_Y + step, EQ_BAND_INK[b]);
+        bool numeral = part_is(b, PART_NUMERAL, EQ_FACE_BIG, NUMERAL[b], (int)EQ_NUMERAL_Y + step, EQ_NUMERAL_INK);
+        bool unit = part_is(b, PART_UNIT, EQ_FACE_UNIT, UNIT[b], (int)EQ_UNIT_Y + step, EQ_UNIT_INK);
+        check("C.", label && numeral && unit, "%s: label \"%s\" in the band's colour %s, numeral \"%s\" in #ECECE6 %s, unit \"%s\" in #5A5A55 %s",
+              CORNER[b], LABEL[b], label ? "yes" : "NO", NUMERAL[b], numeral ? "yes" : "NO", UNIT[b], unit ? "yes" : "NO");
+        Ink l = ink_of(b, PART_LABEL), u = ink_of(b, PART_UNIT);
+        bool right = eq_corner_right(b) != 0;
+        bool x_ok = right ? l.x1 == 458 && u.x1 == 458 : l.x0 == 22 && u.x0 == 22;
+        bool rows = l.y0 == 25 + step && l.y1 - 1 == 33 + step && u.y0 == 87 + step && u.y1 - 1 == 93 + step;
+        check("C.", x_ok && rows, "%s: label rows %d..%d (want %d..%d), unit rows %d..%d (want %d..%d), edges %d/%d and %d/%d (%s)",
+              CORNER[b], l.y0, l.y1 - 1, 25 + step, 33 + step, u.y0, u.y1 - 1, 87 + step, 93 + step, l.x0, l.x1, u.x0, u.x1,
+              right ? "ends at 458 exclusive" : "starts at 22");
+    }
+    int dashes = 0, boxes = 0;
+    bool dashes_ok = true;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        if (!c.is_box) continue;
+        ++boxes;
+        if (c.y == 160 && c.w == 2 && c.h == 1 && c.colour == EQ_UNIT_INK && c.x == 128 + 6 * dashes) ++dashes; else dashes_ok = false;
+    }
+    check("C.", dashes_ok && dashes == 38 && boxes == 38, "the ground line is %d boxes of 2 x 1 at y 160, x = 128 + 6k, in #5A5A55 (want 38), and the page paints %d boxes in all", dashes, boxes);
+}
+
+static bool overlap(const Call& a, const Call& b);
+
+// A corner holding exactly its label, numeral and unit texts in the given colours (a corner's parts as painted in `sink`).
+static bool corner_is(u32 band, const char* label, unsigned label_ink, const char* numeral, unsigned numeral_ink, const char* unit, unsigned unit_ink) {
+    int step = eq_corner_bottom(band) ? (int)EQ_ROW_STEP : 0;
+    return part_is(band, PART_LABEL, EQ_FACE_LABEL, label, (int)EQ_LABEL_Y + step, label_ink) &&
+           part_is(band, PART_NUMERAL, EQ_FACE_BIG, numeral, (int)EQ_NUMERAL_Y + step, numeral_ink) &&
+           part_is(band, PART_UNIT, EQ_FACE_UNIT, unit, (int)EQ_UNIT_Y + step, unit_ink);
+}
+
+static void checks_off() {
+    // O. a band switched off by a hold (D-14, PAGE-05) and the whole effect switched off (D-15).
+    int first[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    static const char* const LABEL[4] = { "LOW SHELF", "BELL", "BELL", "HIGH SHELF" };
+    static const char* const NUMERAL[4] = { "101", "494", "2", "7.9" };
+    static const char* const UNIT[4] = { "HZ", "HZ", "KHZ", "KHZ" };
+    EqPageIn page = page_at(first, 0);
+    page.band[0].off = 1;
+    paint(page);
+    bool blue = corner_is(0, LABEL[0], EQ_OFF_INK, NUMERAL[0], EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    bool rest = true;
+    for (u32 b = 1; b < 4u; ++b) rest = rest && corner_is(b, LABEL[b], EQ_BAND_INK[b], NUMERAL[b], EQ_NUMERAL_INK, UNIT[b], EQ_UNIT_INK);
+    check("O.", blue, "blue switched off: label \"%s\", numeral \"%s\" and unit \"OFF\" all in #373D42: %s", LABEL[0], NUMERAL[0], blue ? "yes" : "NO");
+    check("O.", rest, "blue switched off: the other three corners are as at rest: %s", rest ? "yes" : "NO");
+    // The off band's numeral follows the heard value: two values give two numerals, each as the frequency text says.
+    int moved[4] = { 80, first[1], first[2], first[3] };
+    char text[12];
+    paint(page);
+    static unsigned short before[PIC_W * PIC_H];
+    std::memcpy(before, sink.pic, sizeof before);
+    EqPageIn again = page_kinds(KIND_FIRST, moved, 0);
+    again.band[0].off = 1;
+    paint(again);
+    bool follows = std::memcmp(before, sink.pic, sizeof before) != 0 &&
+                   corner_is(0, LABEL[0], EQ_OFF_INK, numeral_of(text, 80, 0), EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    check("O.", follows, "blue switched off: heard step 56 (\"101\") and step 80 (\"%s\") give two different numerals: %s", numeral_of(text, 80, 0), follows ? "yes" : "NO");
+    // Nothing heard while off: "-" and OFF.
+    u32 none[4] = { 0, 1, 1, 1 };
+    EqPageIn quiet = page_at(first, none);
+    quiet.band[0].off = 1;
+    paint(quiet);
+    bool dash = corner_is(0, LABEL[0], EQ_OFF_INK, "-", EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    check("O.", dash, "blue switched off with nothing heard: \"-\" and OFF in #373D42: %s", dash ? "yes" : "NO");
+    // The whole effect switched off: every corner an off band, SWITCHED OFF centred on the bottom unit line.
+    EqPageIn gone = page_at(first, 0);
+    gone.effect_off = 1;
+    paint(gone);
+    bool all_off = true;
+    for (u32 b = 0; b < 4u; ++b) all_off = all_off && corner_is(b, LABEL[b], EQ_OFF_INK, NUMERAL[b], EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    check("O.", all_off, "effect switched off: every corner's label, numeral and unit OFF are in #373D42: %s", all_off ? "yes" : "NO");
+    int x0 = 1 << 20, x1 = -1, y0 = 1 << 20, y1 = -1, masks = 0, colours = 0;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        if (c.is_box || c.x < 120 || c.x >= 360) continue;
+        ++masks;
+        if (c.colour == EQ_DIM_INK) ++colours;
+        if (c.x < x0) x0 = c.x;
+        if (c.x + c.w > x1) x1 = c.x + c.w;
+        if (c.y < y0) y0 = c.y;
+        if (c.y + c.h > y1) y1 = c.y + c.h;
+    }
+    int centre2 = x0 + x1;   // twice the centre
+    check("O.", masks == 11 && colours == 11 && centre2 >= 2 * 240 - 2 && centre2 <= 2 * 240 + 2 && y0 == 205 && y1 - 1 == 211,
+          "effect switched off: SWITCHED OFF is %d masks (%d in #8A8A84), ink columns %d..%d (centre %d.%d, want within 1 of 240), rows %d..%d (want 205..211)",
+          masks, colours, x0, x1 - 1, centre2 >> 1, (centre2 & 1) * 5, y0, y1 - 1);
+    int meets = 0;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& a = sink.calls[i];
+        if (a.is_box || a.x < 120 || a.x >= 360) continue;
+        for (int j = 0; j < sink.count; ++j) {
+            const Call& b = sink.calls[j];
+            if (!b.is_box && b.x >= 120 && b.x < 360) continue;
+            if (b.is_box && b.y == (int)EQ_GROUND_Y) continue;
+            if (overlap(a, b)) ++meets;
+        }
+    }
+    int ground = 0;
+    for (int i = 0; i < sink.count; ++i) if (sink.calls[i].is_box && sink.calls[i].y == (int)EQ_GROUND_Y) ++ground;
+    check("O.", meets == 0 && ground == 38, "effect switched off: SWITCHED OFF meets no corner's rectangle (%d overlaps) and the ground line is still drawn (%d dashes)", meets, ground);
+}
+
+// The palette (PAGE-02): every colour the page hands over is one of eight, and every pixel outside the rectangles it
+// painted is still 0. Run over every scene the tests paint.
+static int scenes_seen = 0, palette_faults = 0, stray_pixels = 0;
+
+static void note_scene() {
+    static const unsigned PALETTE[8] = { EQ_NUMERAL_INK, EQ_UNIT_INK, EQ_DIM_INK, EQ_OFF_INK,
+                                         EQ_BAND_INK[0], EQ_BAND_INK[1], EQ_BAND_INK[2], EQ_BAND_INK[3] };
+    static unsigned char covered[PIC_W * PIC_H];
+    std::memset(covered, 0, sizeof covered);
+    ++scenes_seen;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        bool known = false;
+        for (int p = 0; p < 8; ++p) if (c.colour == PALETTE[p]) known = true;
+        if (!known) ++palette_faults;
+        for (int y = c.y; y < c.y + c.h; ++y)
+            for (int x = c.x; x < c.x + c.w; ++x)
+                if (x >= 0 && y >= 0 && x < PIC_W && y < PIC_H) covered[y * PIC_W + x] = 1;
+    }
+    for (int i = 0; i < PIC_W * PIC_H; ++i) if (sink.pic[i] != 0 && !covered[i]) ++stray_pixels;
+}
+
+static bool overlap(const Call& a, const Call& b) {
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+static void checks_adjacency() {
+    // A. every kind a band offers, with its narrowest and widest frequency text, the other three corners at their widest
+    // label and widest numeral: the corners never meet, each stays in its quadrant, none enters Phase 7's area.
+    u32 widest_kind[4];
+    int narrow_step[4], wide_step[4];
+    char text[12];
+    for (u32 b = 0; b < 4u; ++b) {
+        int most = -1;
+        for (u32 k = 0; k < OFFERED[b]; ++k) {
+            const char* t = eq_kind_name(OFFERS[b][k]);
+            int w = eq_ink_right(EQ_FACE_LABEL, t) - eq_ink_left(EQ_FACE_LABEL, t);
+            if (w > most) { most = w; widest_kind[b] = OFFERS[b][k]; }
+        }
+        int nw = 1 << 20, ww = -1;
+        narrow_step[b] = wide_step[b] = (int)STEP_LEAST[b];
+        for (int s = (int)STEP_LEAST[b]; s <= (int)STEP_MOST[b]; ++s) {
+            const char* t = numeral_of(text, s, b);
+            int w = eq_ink_right(EQ_FACE_BIG, t) - eq_ink_left(EQ_FACE_BIG, t);
+            if (w < nw) { nw = w; narrow_step[b] = s; }
+            if (w > ww) { ww = w; wide_step[b] = s; }
+        }
+    }
+    for (u32 b = 0; b < 4u; ++b) {
+        int scenes = 0, faults = 0;
+        for (u32 k = 0; k < OFFERED[b]; ++k)
+            for (int v = 0; v < 2; ++v) {
+                EqCornerIn in[4];
+                for (u32 o = 0; o < 4u; ++o) {
+                    in[o].kind = widest_kind[o]; in[o].q = 1; in[o].gain = EQ_GAIN_ZERO; in[o].off = 0; in[o].heard = 1; in[o].readout = 0;
+                    in[o].hz = eq_hz_of((u32)wide_step[o]);
+                }
+                in[b].kind = OFFERS[b][k];
+                in[b].hz = eq_hz_of((u32)(v ? wide_step[b] : narrow_step[b]));
+                sink.reset();
+                int begin[4], end[4];
+                for (u32 o = 0; o < 4u; ++o) {
+                    EqCorner c;
+                    eq_corner(o, in[o], 0, 0, c);
+                    begin[o] = sink.count;
+                    eq_paint_corner(sink, o, c);
+                    end[o] = sink.count;
+                }
+                ++scenes;
+                for (u32 o = 0; o < 4u; ++o) {
+                    bool right = eq_corner_right(o) != 0, bottom = eq_corner_bottom(o) != 0;
+                    for (int i = begin[o]; i < end[o]; ++i) {
+                        const Call& c = sink.calls[i];
+                        bool x_ok = right ? c.x >= (int)EQ_MIDDLE_X : c.x + c.w <= (int)EQ_MIDDLE_X;
+                        bool y_ok = bottom ? c.y >= 112 : c.y + c.h <= 112;
+                        bool phase7 = c.x < 352 && c.x + c.w > 128 && c.y < 160 && c.y + c.h > 90;
+                        if (!x_ok || !y_ok || phase7) ++faults;
+                        for (u32 p = o + 1; p < 4u; ++p)
+                            for (int j = begin[p]; j < end[p]; ++j) if (overlap(c, sink.calls[j])) ++faults;
+                    }
+                }
+            }
+        check("A.", faults == 0, "%s with each of its %u kinds at its narrowest (step %d) and widest (step %d) frequency, the others widest: %d scenes, %d faults",
+              CORNER[b], (unsigned)OFFERED[b], narrow_step[b], wide_step[b], scenes, faults);
+    }
+}
+
 static const unsigned char* cover_of(const EqGlyph* g) { return EQ_COVER + g->at; }
 
 static void checks_glyphs() {
     // G. the BIG glyphs: inside the cap rows; a crisp stem on the 1; the 0's arcs touch the first and last rows at the
     // peak; no cover above the peak; a lighter stroke than a full pixel. These hold for any NUMERAL_STROKE from 0.4 to 1.0.
-    bool inside = true;
-    int glyphs = 0;
-    for (int c = 32; c < 128; ++c) {
-        const EqGlyph* g = eq_glyph(EQ_FACE_BIG, (char)c);
-        if (!g) continue;
-        ++glyphs;
-        if (g->dy < -(int)EQ_BIG_CAP || (int)g->dy + (int)g->h > 0) inside = false;
+    static const EqFace* const FACE[3] = { &EQ_FACE_BIG, &EQ_FACE_LABEL, &EQ_FACE_UNIT };
+    static const char* const FACE_NAME[3] = { "BIG", "LABEL", "UNIT" };
+    for (int f = 0; f < 3; ++f) {
+        bool inside = true;
+        int glyphs = 0;
+        for (int c = 32; c < 128; ++c) {
+            const EqGlyph* g = eq_glyph(*FACE[f], (char)c);
+            if (!g) continue;
+            ++glyphs;
+            if (g->dy < -(int)FACE[f]->cap || (int)g->dy + (int)g->h > 0) inside = false;
+        }
+        check("G.", inside, "all %d %s glyphs lie within the cap rows (dy >= -%d, dy + h <= 0)", glyphs, FACE_NAME[f], (int)FACE[f]->cap);
     }
-    check("G.", inside, "all %d BIG glyphs lie within the cap rows (dy >= -%d, dy + h <= 0)", glyphs, (int)EQ_BIG_CAP);
+    check("G.", EQ_FACE_LABEL.cap == EQ_LABEL_CAP && EQ_LABEL_CAP == 9 && EQ_FACE_UNIT.cap == EQ_UNIT_CAP && EQ_UNIT_CAP == 7,
+          "the LABEL face has cap %d and the UNIT face cap %d (want 9 and 7)", (int)EQ_LABEL_CAP, (int)EQ_UNIT_CAP);
+    // Every type label has all its glyphs in the LABEL face; the units' texts are covered by the UNIT face.
+    bool labels = true;
+    for (u32 k = 1; k < (u32)EQ_KINDS; ++k)
+        for (const char* c = eq_kind_name(k); *c; ++c)
+            if (!eq_glyph(EQ_FACE_LABEL, *c)) { labels = false; std::printf("   no LABEL glyph for '%c' of \"%s\"\n", *c, eq_kind_name(k)); }
+    check("G.", labels && eq_kind_name(0)[0] == 0 && eq_kind_name(EQ_KINDS)[0] == 0 && std::strcmp(eq_kind_name(EQ_BELL), "BELL") == 0,
+          "every byte of the kind names 1 to %d has a glyph in the LABEL face; kind 0 and kind %d have no name", (int)EQ_KINDS - 1, (int)EQ_KINDS);
+    static const char* const UNITS[6] = { "HZ", "KHZ", "DB", "Q", "OFF", EQ_SWITCHED_OFF };
+    for (int u = 0; u < 6; ++u) {
+        bool covered = true;
+        for (const char* c = UNITS[u]; *c; ++c)
+            if (!eq_glyph(EQ_FACE_UNIT, *c)) covered = false;
+        check("G.", covered, "\"%s\" is covered by the UNIT face", UNITS[u]);
+    }
+    // The H of the LABEL face: two columns at the peak over at least 7 of its 9 rows. "LOW SHELF" is 60 to 80 px wide.
+    const EqGlyph* hh = eq_glyph(EQ_FACE_LABEL, 'H');
+    int tall_columns = 0;
+    for (int c = 0; c < (int)hh->w; ++c) {
+        int rows = 0;
+        for (int r = 0; r < (int)hh->h; ++r) if (cover_of(hh)[r * hh->w + c] == EQ_LABEL_PEAK) ++rows;
+        if (rows >= 7) ++tall_columns;
+    }
+    check("G.", tall_columns == 2, "the LABEL H has %d columns at the peak (%d) over at least 7 of its %d rows (want 2)", tall_columns, (int)EQ_LABEL_PEAK, (int)hh->h);
+    int wide = eq_ink_right(EQ_FACE_LABEL, "LOW SHELF") - eq_ink_left(EQ_FACE_LABEL, "LOW SHELF");
+    check("G.", wide >= 60 && wide <= 80, "\"LOW SHELF\" in the LABEL face is %d px of ink wide (want 60 to 80, the board's is about 70)", wide);
     const EqGlyph* one = eq_glyph(EQ_FACE_BIG, '1');
     const unsigned char* c1 = cover_of(one);
     int best_rows = 0, best_col = -1;
@@ -360,7 +656,11 @@ static void checks_glyphs() {
     check("G.", top && bottom, "the 0 has the peak cover in its top row (%s) and its bottom row (%s)", top ? "yes" : "no", bottom ? "yes" : "no");
     unsigned most = 0;
     for (unsigned i = 0; i < (unsigned)sizeof EQ_COVER; ++i) if (EQ_COVER[i] > most) most = EQ_COVER[i];
-    check("G.", most == (unsigned)EQ_BIG_PEAK, "the highest cover byte of the table is %u, the BIG peak %d", most, (int)EQ_BIG_PEAK);
+    unsigned peaks = (unsigned)EQ_BIG_PEAK;
+    if ((unsigned)EQ_LABEL_PEAK > peaks) peaks = (unsigned)EQ_LABEL_PEAK;
+    if ((unsigned)EQ_UNIT_PEAK > peaks) peaks = (unsigned)EQ_UNIT_PEAK;
+    check("G.", most == peaks, "the highest cover byte of the table is %u, the highest face peak (BIG %d, LABEL %d, UNIT %d)",
+          most, (int)EQ_BIG_PEAK, (int)EQ_LABEL_PEAK, (int)EQ_UNIT_PEAK);
     check("G.", (int)EQ_BIG_PEAK < 255, "the BIG peak is %d, below 255: a stroke lighter than a full pixel", (int)EQ_BIG_PEAK);
 }
 
@@ -368,8 +668,14 @@ int main(int argc, char** argv) {
     checks_numerals();
     checks_text();
     checks_placement();
+    checks_corners();
+    checks_adjacency();
+    checks_off();
     checks_glyphs();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
+    check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,
+          "over %d painted scenes every colour is one of the eight of the palette (%d faults) and every pixel outside the painted rectangles is 0 (%d strays)",
+          scenes_seen, palette_faults, stray_pixels);
     std::printf("%d failure(s)\n", failures);
     return failures;
 }

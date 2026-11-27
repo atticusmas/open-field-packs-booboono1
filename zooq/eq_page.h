@@ -151,15 +151,77 @@ int eq_text_at(S& s, const EqFace& f, const char* t, u32 right, int baseline, un
 struct EqCornerIn { u32 kind, q, gain, off, heard, hz, readout; };
 struct EqPageIn { u32 effect_off; EqCornerIn band[4]; };
 
+// The type labels, by kind number (the EQ_* numbers of eq_filter.h; 0 is a band without a type).
+static const char EQ_KIND_NAMES[EQ_KINDS][11] = { "", "HP 6", "HP 12", "HP 24", "HP 36", "LP 6", "LP 12", "LP 24", "LP 36",
+                                                  "LOW SHELF", "HIGH SHELF", "BELL", "NOTCH", "BAND PASS" };
+
+static inline const char* eq_kind_name(u32 kind) { return kind < (u32)EQ_KINDS ? EQ_KIND_NAMES[kind] : ""; }
+
+// What one corner shows, worked out before it is painted: its type label, its numeral and its unit, each with its
+// colour. label_lit is for the label's lit state (a readout is being shown); 0 at rest.
+struct EqCorner {
+    const char* label; unsigned label_ink; u32 label_lit;
+    char numeral[8]; unsigned numeral_ink;
+    const char* unit; unsigned unit_ink;
+};
+
+// The corner of a band at rest (D-04): the kind's name in the band's colour, the frequency numeral, its unit in grey.
+// others_read is 1 while another corner shows a readout: the numeral is then dimmed. A band whose heard value is
+// missing shows "-" and no unit. A band switched off by a hold, or any band while the whole effect is switched off, is
+// drawn whole in the off colour with the unit OFF (D-14, D-15): its numeral still follows the heard value, and an off
+// corner is never dimmed further by others_read. (The off band's readout, plan 03, will come here.) Filled field by
+// field: no struct copy.
+static inline void eq_corner(u32 band, const EqCornerIn& in, u32 others_read, u32 effect_off, EqCorner& out) {
+    u32 off = effect_off || in.off;
+    const char* unit = "";
+    out.label = eq_kind_name(in.kind);
+    out.label_ink = off ? EQ_OFF_INK : EQ_BAND_INK[band & 3u];
+    out.label_lit = 0;
+    if (in.heard) {
+        eq_hz_text(out.numeral, in.hz, &unit);
+    } else {
+        out.numeral[0] = '-';
+        out.numeral[1] = 0;
+    }
+    out.numeral_ink = off ? EQ_OFF_INK : others_read ? EQ_DIM_INK : EQ_NUMERAL_INK;
+    out.unit = off ? "OFF" : unit;
+    out.unit_ink = off ? EQ_OFF_INK : EQ_UNIT_INK;
+}
+
+// A corner: the label, the numeral and the unit, left corners' ink from EQ_LEFT_X, right corners' ink to EQ_RIGHT_X, on
+// the top row's lines or EQ_ROW_STEP lower on the bottom row's.
+template <class S>
+void eq_paint_corner(S& s, u32 band, const EqCorner& c) {
+    u32 right = eq_corner_right(band);
+    int step = eq_corner_bottom(band) ? (int)EQ_ROW_STEP : 0;
+    if (c.label[0]) eq_text_at(s, EQ_FACE_LABEL, c.label, right, (int)EQ_LABEL_Y + step, c.label_ink);
+    eq_text_at(s, EQ_FACE_BIG, c.numeral, right, (int)EQ_NUMERAL_Y + step, c.numeral_ink);
+    if (c.unit[0]) eq_text_at(s, EQ_FACE_UNIT, c.unit, right, (int)EQ_UNIT_Y + step, c.unit_ink);
+}
+
+// The ground line (D-16): 38 dashes of 2 x 1 every 6 pixels on row 160, from x 128, the last covering 350 and 351.
+enum { EQ_GROUND_Y = 160, EQ_GROUND_LEFT = 128, EQ_GROUND_RIGHT = 352, EQ_DASH = 2, EQ_DASH_STEP = 6 };
+
+template <class S>
+void eq_paint_ground(S& s) {
+    for (int x = (int)EQ_GROUND_LEFT; x < (int)EQ_GROUND_RIGHT; x += (int)EQ_DASH_STEP)
+        s.box(x, (int)EQ_GROUND_Y, (int)EQ_DASH, 1, EQ_UNIT_INK);
+}
+
+// What stands on the bottom unit line, centred on the page, while the whole effect is switched off (D-15). It takes the
+// place of v7's bottom line; its colour is a default of ours.
+static const char EQ_SWITCHED_OFF[] = "SWITCHED OFF";
+
 template <class S>
 void eq_paint_page(S& s, const EqPageIn& page) {
     for (u32 b = 0; b < 4u; ++b) {
-        const EqCornerIn& c = page.band[b];
-        char text[12];
-        const char* unit = "";
-        const char* shown = "-";
-        if (c.heard) shown = eq_hz_text(text, c.hz, &unit);
-        int baseline = (int)EQ_NUMERAL_Y + (eq_corner_bottom(b) ? (int)EQ_ROW_STEP : 0);
-        eq_text_at(s, EQ_FACE_BIG, shown, eq_corner_right(b), baseline, EQ_NUMERAL_INK);
+        EqCorner c;
+        eq_corner(b, page.band[b], 0, page.effect_off, c);
+        eq_paint_corner(s, b, c);
+    }
+    eq_paint_ground(s);
+    if (page.effect_off) {
+        int pen = (int)EQ_MIDDLE_X - ((eq_ink_left(EQ_FACE_UNIT, EQ_SWITCHED_OFF) + eq_ink_right(EQ_FACE_UNIT, EQ_SWITCHED_OFF)) >> 1);
+        eq_text(s, EQ_FACE_UNIT, EQ_SWITCHED_OFF, pen, (int)EQ_UNIT_Y + (int)EQ_ROW_STEP, EQ_DIM_INK);
     }
 }
