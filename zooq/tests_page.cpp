@@ -203,6 +203,8 @@ static void write_both(const char* dir, const char* name) {
 }
 
 static EqPageIn page_read(const u32 kinds[4], u32 b, u32 what, u32 gain, u32 q);
+static void sheet_of(u32 animal);
+static void playing_scene(u32 phase, u32 strength);
 
 static void preview(const char* dir) {
     int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
@@ -252,6 +254,52 @@ static void preview(const char* dir) {
     wide.band[3].readout = EQ_READ_Q; wide.band[3].q = 3;
     paint(wide);
     write_both(dir, "widest");
+    // The animals: the page at rest and playing, and a sheet of every animal drawn.
+    playing_scene(0, 0);
+    write_both(dir, "silent");
+    playing_scene(2, 3);
+    write_both(dir, "playing");
+    for (u32 a = 0; a < (u32)EQ_ANIMALS; ++a) {
+        if (EQ_ANIMAL_POSES[a * (u32)EQ_POSES + (u32)EQ_POSE_REST].ink == (unsigned short)EQ_SPRITE_NONE) continue;
+        sheet_of(a);
+        char name[64];
+        std::snprintf(name, sizeof name, "animal-%s", EQ_ANIMAL_NAMES[a]);
+        write_both(dir, name);
+    }
+}
+
+// The sheet of one animal (D-03, for the owner's approval): 7 cells of 68 x 112 a row, two rows. Row 1 rest, build at strength 1 to
+// 3, peak at 1 to 3; row 2 settle at 1 to 3, the two pops and the big pose. Each pose is painted by eq_paint_animal, in its
+// band's colours, at the cell's anchor (the middle of the cell; 104 down for a ground animal, 60 for a flier), the cell framed by
+// a 1 pixel box in the off colour. A pose that is not drawn leaves its cell empty.
+static bool flier(u32 animal) { return animal == (u32)EQ_BIRD || animal == (u32)EQ_BAT || animal == (u32)EQ_BUTTERFLY; }
+
+static void sheet_of(u32 animal) {
+    sink.reset();
+    for (u32 q = 0; q < (u32)EQ_POSES; ++q) {
+        int col = (int)(q < 7u ? q : q - 7u), row = q < 7u ? 0 : 1;
+        int x0 = 2 + col * 68, y0 = row * 112;
+        sink.box(x0, y0, 68, 1, EQ_OFF_INK);
+        sink.box(x0, y0 + 111, 68, 1, EQ_OFF_INK);
+        sink.box(x0, y0, 1, 112, EQ_OFF_INK);
+        sink.box(x0 + 67, y0, 1, 112, EQ_OFF_INK);
+        eq_paint_animal(sink, (u32)EQ_ANIMAL_BAND[animal], animal, q, x0 + 34, y0 + (flier(animal) ? 60 : 104));
+    }
+    note_scene();
+}
+
+// The page with the whale in its peak at strength 3 (the board's "sound playing" frame), through eq_animals_fill.
+static void playing_scene(u32 phase, u32 strength) {
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    EqPageIn page = page_at(steps, 0);
+    EqReactAll react;
+    eq_react_clear(react);
+    react.band[0].phase = phase;
+    react.band[0].strength = strength;
+    static const u32 index[4] = { 0, 0, 0, 0 };
+    EqAnimalsIn anim;
+    eq_animals_fill(anim, page, index, react, 0);
+    paint_scene(page, anim);
 }
 
 // ---------------------------------------------------------------- the checks
