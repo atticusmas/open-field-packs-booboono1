@@ -1,6 +1,6 @@
 # open-field EQ: where the work stands
 
-Written 2026-11-26; steps 4 and 5 ran on the unit; step 6 (version 8, the T3 page) is built and not yet on the unit. Read this first in a new session, then
+Written 2026-11-26; steps 4, 5 and 6 ran on the unit (step 6, version 8, the T3 page: tried on the unit 2026-11-27; the owner asked for a finer, accelerating frequency sweep as a follow-up). Read this first in a new session, then
 `~/open-field/eq-handoff.md` and the spec.
 
 ## Sources of truth
@@ -56,7 +56,7 @@ Only blue and red offer cuts, so the worst case is 3 + 1 + 1 + 3 = 8 filter sect
 | `gen_tables.py` | Writes `eq_tables.h` |
 | `tests.cpp` | Tests on the Mac against a double-precision reference (A–H, below) |
 | `eq_card.s` | Made by the pack tool from the recipe. Don't edit by hand |
-| `out/eq.pack` | The last built pack (version 8, step 6, 40,320 bytes, SHA-256 first 8 hex `4d957e87`, 80,000 cycles declared): built, **not yet on the unit**. Adds the T3 page of layout N. The size and SHA-256 are those of the pack rebuilt in this checkout (the same bytes as the plan-04 worktree build). Version 7 (step 5, 26,324 bytes, `b13b021e…`) was the last on the unit: hold (500 ms, no turn, no shift: band off/on; the click that ends it is not a Q) and shift+click (band's first settings, frequency via `op1f_param_set`) |
+| `out/eq.pack` | The last built pack (version 8, step 6, 40,320 bytes, SHA-256 first 8 hex `4d957e87`, 80,000 cycles declared): built and **tried on the unit 2026-11-27** (synth 5, 204 s, the page up from 46 s). Adds the T3 page of layout N. The size and SHA-256 are those of the pack rebuilt in this checkout (the same bytes as the plan-04 worktree build). Version 7 (step 5, 26,324 bytes, `b13b021e…`) was the one on the unit before it: hold (500 ms, no turn, no shift: band off/on; the click that ends it is not a Q) and shift+click (band's first settings, frequency via `op1f_param_set`) |
 
 ## Commands
 
@@ -148,6 +148,7 @@ Compiled loop: 61 instructions per sample per section (was 95 before the native 
 | eq v6 (31 s, no gestures, last session's settings) | 60,917 / 42,253–42,810 | | Own split: setting up 1.7–2.8k avg, 11.4k most; filtering 39–40k avg, 53.8k most; sections 6 avg, 7 most: 6.7–7.7k a section. Projected 10 sections (fade HP24↔HP36 with red LP36) ≈ 80–85k: at or just over 84k. Fade test asked for again |
 | eq v6, fades (2 more sessions) | 69,883 / 42,438–49,495, 0 over | | Blue stepped hp6..notch and back on the master with red lp36: 9 sections most, filtering 64,092 most (~7.1k a section). Steady 7 sections 55–61k. Extrapolated 10 sections ≈ 77k. Recipe now declares 80,000 (takes effect in the next build). Settings read back at every start; clicks step the cut's resonance. Not yet: a preset saved and loaded, and what the owner heard |
 | eq v7 (step 5, synth 2, 103 s) | 62,818 / 25,904–26,423 before the page, 0 over | ~1 ms avg, 0.7 ms least, 8.3 ms most with the page up (v6 the same) | (log only). **Hold works**: band 1 `held: off` (sections 3 → 2 avg), then `held: on again`. **Shift+click works**: bands 1–4 `shift+click: its first settings`, after which 0 sections run (all four first kinds idle at 0 dB). 'eq' took 10 downs and 10 ups. v6 in the session before: one 108,176 peak (3 over) while the door's confirm page was being put together on a copy: the whole unit was busy, not the EQ alone |
+| eq v8 (step 6, layout N, synth 5, 204 s) | 54,462 / 40,966 to 42,620, 0 over | avg 1.15 ms (9,090,181 us in all over 31 lines of 256 calls), least 548 us, most 10,105 us; frames at 1 interval: 99.6% (255 of 256); paint refusals: 0 | The owner: "all the tests passed by the way, controls, and lfo behaviour, on off states etc"; "the frequency sweeping needs to be more fine, for all bands and band types, if we can implement acelleration so the more you turn the faster it sweeps, and the less you turn the more fine that would be good, screen looked fast and responsiveness was good". Log: loaded at version 8, no `is left out`, no paint refusal. Audio cost is not like for like with v7 (3 to 7 sections ran here, 3 in v7; no audio code changed). Notes under "## Step 6" |
 
 The 54,214 is probably a fade, where both filters run. Unknown: which settings each cost line belongs to.
 
@@ -186,7 +187,7 @@ ignore that press's click. Shift+click counts in `resets`: taken on `OP1F_DOWN_S
 itself was shifted. On the unit (log of 2026-11-27 03:13): shift+click arrives as 54–57 and resets the band; a hold switches it off and on. The owner (2026-11-27): the 500 ms hold feels right; saving and loading a preset brings the settings back; it sounds correct. In fx train the EQ runs, but its page cannot be opened from the train: the owner sees the same for every pack's effect there, so it is a limit of fx train or the base today, not of this pack (step 7).
 Log lines `eq: <place>, band B: held: off` / `held: on again` / `shift+click: …`.
 
-## Step 6 (version 8, built 2026-11-27, not yet on the unit)
+## Step 6 (version 8, built 2026-11-27, on the unit 2026-11-27)
 
 The T3 page of layout N, from the design board. Four corners: blue top left, ochre bottom left, grey top right, red bottom right. Each corner has the band's type in capitals (in the band's colour), the frequency as a big numeral and its unit in grey (HZ, KHZ). A dashed ground line sits at the bottom middle. Nothing is painted inside x 128..351, y 90..159 (Phase 7's area).
 
@@ -203,7 +204,23 @@ The T3 page of layout N, from the design board. Four corners: blue top left, och
 
 **This is not proof.** A Mac test, a build and a Mac picture say nothing of whether the unit's page looks right or is fast enough. The previews use the base's blend on black; the unit's screen may look different. `take_gestures`, the readout timer, the page-change clearing and D-13 on a real notch run only on the unit.
 
-**Still to try on the unit (plan 05):** that the page shows and reads right on the unit's screen; that a readout appears at once on a turn and ends 1.5 s later; that shift+turn on a notch leaves the gain alone; that the hold and shift+click of version 7 still work; the page's frame cost (v7: about 1 ms average, 8.3 ms most) and the audio cost (unchanged code; 80,000 declared).
+**On the unit, 2026-11-27 (version 8, synth 5, one session of 204 s in the log; the page of eq up from 46 s to the end).**
+
+What the owner said, in his words: "The frequency sweeping needs to be more fine, for all bands and band types, if we can implement acelleration so the more you turn the faster it sweeps, and the less you turn the more fine that would be good, screen looked fast and responsiveness was good"; and then: "all the tests passed by the way, controls, and lfo behaviour, on off states etc". That is all he reported. He did not go through the steps one by one, so what is below as "seen" is his one-line report that the tests passed (controls, LFO behaviour, on and off states), not an item-by-item account. On where the base's "eq" title stands he said: "its right in the middle of the top of the screen, slightly justified above the filter tiles". So it sits in the middle at the top, a little above the band corners; he did not say it touches the top labels, and nothing more is recorded here. His remark that the screen looked fast and responsive is the feel; the figures are from the log.
+
+**PAGE-06 (measured from the log, with the page up).** Thresholds proposed in RESEARCH (assumed, not the owner's):
+- eq frame call average at most 2 ms: **met**, 1.15 ms (9,090,181 us in all over 31 lines of 256 calls), least 548 us, most 10,105 us. v7: about 1 ms, 0.7 ms least, 8.3 ms most. The first line after the page came up (130,605 us over 256 calls, 14 least, 2,822 most) covers a window that began before the page, so it is left out; with it the average is 1.13 ms over 32 lines and the least is 14 us. The most (about 7 to 10 ms in a few lines) counts what higher threads took meanwhile, as v6 and v7 saw.
+- at least 99% of frames at 1 interval: **met**, 99.6% (255 of 256) in the two `frame cost:` lines of screen 77 wholly with the page up (the third, at 46.96 s, began before the page and is left out; with it 382 of 384, 99.5%). The one frame at 3 intervals shows `ours` 35,261 us for every pack's frame work together in that window, 37,228 us of work in all. **Only these two lines exist for the page**: the base wrote 7 `frame cost:` lines in the whole session, none after 51 s, so about 4 s of frames were counted, not the 158 s the page was up. The frame-call lines do cover the whole time.
+- no paint refusal: **met**, 0 `paint: 'eq' ... refused` lines in the session.
+PAGE-06 thresholds are all met by these figures. It rests on the frame-call lines for the time and on 256 frames for the share at 1 interval.
+
+**Audio, for comparison with v7** (no audio code changed in this phase): `effect: 'eq' this period`, four lines in the session: most 54,462 (before the page, 44 s), averages 40,966 to 42,620, 0 over. v7 was 62,818 most and 25,904 to 26,423 on average, for different settings: here 3 to 7 sections ran (the eq's own lines say 5 sections at 37,613 to 41,349 on average, 3 sections at about 23,400), v7 had 3. At 3 sections the split reads 23,400 to 23,500 filtering, like v7's. So the audio cost is the settings' cost, not the page's. Declared 80,000; 0 over.
+
+**PAGE-03, PAGE-04, PAGE-05 as the owner saw them.** the owner's report: the tests passed, "controls, and lfo behaviour, on off states etc". That covers, in his words, the controls and the LFO behaviour and the on/off states; he gave no detail (no word on the readout time of 1.5 s, the greyed gain, N/A, the look of OFF or SWITCHED OFF). Whatever the log shows: eq's page was on the screen (`its page is on the screen for place 4, switched on`). The gesture lines are the first 64 and then stop (the base's cap shared by all gesture lines), so they show only: band 4 two clicks (q 2, then 3), press+turn through the kinds of bands 4 and 1, and 69 lines of shift+turn on band 1 at kind 4 (HP 36) with gain 0 throughout. **D-13 as the log shows it:** on a cut (HP 36) the shift+turn left the gain at 0 on every line, which fits the gain being kept; the log does not show the greyed readout, and the gain was 0 already. **No `held:` or `shift+click:` line is in the log**, because the cap of 64 gesture lines was used up before; so the log neither shows nor contradicts the held band, the shift+click or the effect switched off. The input lines show eq took 5 down, 5 up and 103 turns by 114 s. No `is left out` for eq: the larger pack (40,320 bytes) was placed at 0x85129a74 (400 places moved).
+
+**Not tried or not reported:** the item-by-item readings of steps 2 to 5; the heavy case of 10 sections; the effect switched off (no log line; the owner's "on off states" is all there is); a second layout or synth. The log of the unit stays in the session scratchpad; nothing of it is in a repository.
+
+**Follow-up asked by the owner from the v8 run (not part of step 6, not built):** the frequency sweeping needs to be finer, for all bands and band types, and the turn should accelerate: the more he turns, the faster it sweeps, and the less he turns, the finer it goes. To plan as its own piece of work.
 
 ## To try step 4 on the unit
 
