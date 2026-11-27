@@ -19,6 +19,7 @@
 #include "eq_filter.h"        // its filter functions are tests.cpp's
 #pragma clang diagnostic pop
 #include "eq_page.h"
+#include "eq_react.h"
 
 static int failures = 0;
 
@@ -118,6 +119,15 @@ static void note_scene();
 static void paint(const EqPageIn& page) {
     sink.reset();
     eq_paint_page(sink, page);
+    note_scene();
+}
+
+// The page and, over it, the animals: what paint() of the pack paints. paint() above stays the page alone, so every
+// check of Phase 6 and its preview is as it was.
+static void paint_scene(const EqPageIn& page, const EqAnimalsIn& anim) {
+    sink.reset();
+    eq_paint_page(sink, page);
+    eq_paint_animals(sink, anim);
     note_scene();
 }
 
@@ -1043,6 +1053,88 @@ static void checks_q_type_readout() {
     }
 }
 
+// ---------------------------------------------------------------- the animals
+
+// S. end to end. Blue's low shelf at 101 Hz, boosted 12 dB (or left at 0 dB), run by eq_block on a sine of a quarter of full
+// scale; its change of the sound is measured inside eq_block and handed over by eq_meter_hand as the pack's eq_process does;
+// every 17 ms of sound a frame: eq_react_step with the words handed over, and eq_animals_fill (the function the pack's paint()
+// calls) into the animals, painted over the page. Nothing here copies eq.cpp: the pack's glue (decoding its words, the
+// hand-over, the call sites) is only seen on the unit.
+struct EndToEnd {
+    int hand_ms, left_rest_ms, peak_ms, frames, rest_frames, ink_found;
+    u32 first_word, first_strength, most_word, peak_pose;
+};
+
+static void end_to_end(u32 gain, EndToEnd& out) {
+    static Eq e;
+    EqSet set[4] = { { 56, EQ_LSHELF, 1, gain }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 } };
+    volatile u32 lv[4] = { 0, 0, 0, 0 };
+    EqReactAll react;
+    eq_react_clear(react);
+    out.hand_ms = out.left_rest_ms = out.peak_ms = -1;
+    out.frames = out.rest_frames = out.ink_found = 0;
+    out.first_word = out.first_strength = out.most_word = 0;
+    out.peak_pose = 0;
+    const double rate = 44100.0;
+    const u32 blocks = (u32)(1.2 * rate / 64.0);
+    u32 next_ms = 1000;
+    static const int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    for (u32 blk = 0; blk < blocks; ++blk) {
+        int l[64], r[64];
+        for (u32 i = 0; i < 64u; ++i) {
+            double t = (double)(blk * 64u + i) / rate;
+            l[i] = r[i] = (int)std::lround(0.25 * std::sin(2.0 * M_PI * 101.0 * t) * 2147483648.0);
+        }
+        eq_block(e, l, r, 64, set, blk == 0);
+        u32 handed = eq_meter_hand(e, lv);
+        u32 now = 1000u + (u32)((double)(blk + 1) * 64.0 * 1000.0 / rate);
+        if (handed && out.hand_ms < 0 && lv[0] != 0) {
+            out.hand_ms = (int)now;
+            out.first_word = lv[0];
+            out.first_strength = eq_strength(lv[0]);
+        }
+        while (now >= next_ms) {                         // a frame of the unit's display
+            EqReactIn in[4];
+            for (u32 b = 0; b < 4u; ++b) { in[b].word = lv[b]; in[b].kind = b ? (u32)EQ_OFF : (u32)EQ_LSHELF; in[b].gain = gain; in[b].off = 0; }
+            eq_react_step(react, in, next_ms);
+            EqPageIn page = page_at(steps, 0);
+            page.band[0].kind = EQ_LSHELF; page.band[0].q = 1; page.band[0].gain = gain;
+            static const u32 index[4] = { 0, 0, 0, 0 };
+            EqAnimalsIn anim;
+            eq_animals_fill(anim, page, index, react, next_ms);
+            paint_scene(page, anim);
+            ++out.frames;
+            if (lv[0] > out.most_word) out.most_word = lv[0];
+            u32 pose = anim.band[0].pose;
+            if (pose == (u32)EQ_POSE_REST) ++out.rest_frames;
+            else if (out.left_rest_ms < 0) out.left_rest_ms = (int)next_ms;
+            if (pose == (u32)EQ_POSE_LOOP + 3u + 2u && anim.band[0].animal == (u32)EQ_WHALE && out.peak_ms < 0) {   // peak, strength 3
+                out.peak_ms = (int)next_ms;
+                out.peak_pose = pose;
+                for (int i = 0; i < sink.count; ++i) {
+                    const Call& c = sink.calls[i];
+                    if (!c.is_box && c.colour == EQ_NUMERAL_INK && c.x >= 140 && c.x + c.w <= 204 && c.y + c.h <= (int)EQ_GROUND_Y) out.ink_found = 1;
+                }
+            }
+            next_ms += 17u;
+        }
+    }
+}
+
+static void checks_animals() {
+    EndToEnd boosted, flat;
+    end_to_end(48, boosted);
+    end_to_end(EQ_GAIN_ZERO, flat);
+    bool ok = boosted.hand_ms > 0 && boosted.first_word > (u32)EQ_T3 && boosted.first_strength == 3u && boosted.left_rest_ms > 0 &&
+              boosted.left_rest_ms - boosted.hand_ms <= 2 * (int)EQ_TICK_MS && boosted.peak_ms > 0 && boosted.ink_found &&
+              flat.most_word == 0 && flat.rest_frames == flat.frames && flat.frames > 0 && flat.hand_ms < 0;
+    check("S. end to end", ok,
+          "+12 dB low shelf, sine 0.25 FS at 101 Hz: first hand-over at %d ms word %u (EQ_T3 %u) strength %u, whale left rest at %d ms, "
+          "pose %u (peak, strength 3) at %d ms with ink in x 140 to 204 above row 160: %s; at 0 dB: most word %u, %d of %d frames in rest",
+          boosted.hand_ms, boosted.first_word, (u32)EQ_T3, boosted.first_strength, boosted.left_rest_ms, boosted.peak_pose, boosted.peak_ms,
+          boosted.ink_found ? "yes" : "no", flat.most_word, flat.rest_frames, flat.frames);
+}
+
 int main(int argc, char** argv) {
     checks_numerals();
     checks_text();
@@ -1053,6 +1145,7 @@ int main(int argc, char** argv) {
     checks_glyphs();
     checks_gain_readout();
     checks_q_type_readout();
+    checks_animals();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,
           "over %d painted scenes every colour is one of the eight of the palette (%d faults) and every pixel outside the painted rectangles is 0 (%d strays)",

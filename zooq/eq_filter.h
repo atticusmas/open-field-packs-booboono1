@@ -423,6 +423,13 @@ static inline void eq_filt_run(int* x, u32 n, u32 side, const EqFilt& f, EqCutSt
 // of a filter that goes on, and needs no fade.
 enum { EQ_BANDS = 4, EQ_HOLD = 2 * EQ_FULL, EQ_FADE_BLOCKS = 16, EQ_FADE_SHIFT = 21, EQ_GLIDE_SHIFT = 3,
        EQ_GAIN_GLIDE_MOST = 64, EQ_Q_GLIDE_MOST = 4 };
+
+// The metering (what a band changes, for the page's animals): of the 64 frames of a block, every fourth is looked at, 16
+// a side, and the start of the four rotates from block to block, so a tone at a quarter or an eighth of the rate is not
+// always seen at its zero crossings. A band's change is the most of |its output - its input| over those frames, left and
+// right together, in the EQ's own units (full scale 2^26). The levels of 16 blocks (23.2 ms, longer than the display's
+// 17.1 ms between frames) are gathered, and the most of them is what the frame function gets, as one word a band.
+enum { EQ_METER_N = 16, EQ_METER_WINDOW = 16 };
 static_assert((unsigned long long)EQ_FADE_BLOCKS * 64u << EQ_FADE_SHIFT == 1ull << 31, "the fade comes to 1 at its end");
 
 // What a band is set to: its step (0 to EQ_STEPS - 1), its kind, its Q preset (0 to 3) and its gain (0 to 48).
@@ -441,6 +448,12 @@ struct Eq {
     EqBand band[EQ_BANDS];
     u32 fader;                                           // the band that fades now, EQ_BANDS when none
     int was[64];                                         // the old kind's sound during a fade
+    u32 peak[EQ_BANDS];                                  // this block's most |out - in| of each band (0 for a band that did not run)
+    u32 meter_at;                                        // the blocks metered; its low two bits are the start offset
+    u32 meter_cycles;                                    // what the metering took this block, in cycles (0 on a computer)
+    int ref[EQ_METER_N];                                 // a band's input at the frames metered
+    u32 window[EQ_BANDS];                                // the most of each band's peaks over the window being gathered
+    u32 window_n;                                        // the blocks of that window gone by
 };
 
 static inline u32 eq_glide(u32 at, u32 to, int most) {
@@ -489,6 +502,39 @@ static inline void eq_clear(Eq& e) {
         b.idle = 0;
     }
     e.fader = EQ_BANDS;
+    for (u32 i = 0; i < (u32)EQ_BANDS; ++i) e.peak[i] = e.window[i] = 0;
+    e.meter_at = e.meter_cycles = e.window_n = 0;
+    for (u32 i = 0; i < (u32)EQ_METER_N; ++i) e.ref[i] = 0;
+}
+
+// The frames looked at: every fourth, from `off` (0 to 3). eq_meter_take keeps a band's input there, eq_meter_peak answers
+// the larger of `most` and the largest |x - kept| after the band has run. The difference stays far inside 32 bits (the
+// sound is held at 2 FS between bands).
+static inline void eq_meter_take(const int* x, int* ref, u32 off) {
+    for (u32 j = 0; j < (u32)EQ_METER_N; ++j) ref[j] = x[(j << 2) + off];
+}
+
+static inline u32 eq_meter_peak(const int* x, const int* ref, u32 off, u32 most) {
+    for (u32 j = 0; j < (u32)EQ_METER_N; ++j) {
+        int d = x[(j << 2) + off] - ref[j];
+        u32 a = d < 0 ? (u32)-d : (u32)d;
+        if (a > most) most = a;
+    }
+    return most;
+}
+
+// After a block: keep the larger of each band's window and peak; at the end of a window of EQ_METER_WINDOW blocks write
+// the four to out[0] to out[3] (one word a band, when out is not 0), start the next window and answer 1; else 0.
+static inline u32 eq_meter_hand(Eq& e, volatile u32* out) {
+    for (u32 i = 0; i < (u32)EQ_BANDS; ++i)
+        if (e.peak[i] > e.window[i]) e.window[i] = e.peak[i];
+    if (++e.window_n < (u32)EQ_METER_WINDOW) return 0;
+    for (u32 i = 0; i < (u32)EQ_BANDS; ++i) {
+        if (out) out[i] = e.window[i];
+        e.window[i] = 0;
+    }
+    e.window_n = 0;
+    return 1;
 }
 
 static void eq_band_run(EqBand& b, int* x, u32 n, u32 side, int* was) {
@@ -540,6 +586,10 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
             e.fader = i;
         }
     }
+    for (u32 i = 0; i < (u32)EQ_BANDS; ++i) e.peak[i] = 0;   // a block that is not metered, or returns early, reads 0
+    e.meter_cycles = 0;
+    u32 meter = n == 64u, off = e.meter_at & 3u;
+    if (meter) ++e.meter_at;
     u32 any = 0;
     for (u32 i = 0; i < (u32)EQ_BANDS; ++i) {
         EqBand& b = e.band[i];
@@ -567,7 +617,17 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
             EqBand& b = e.band[i];
             if ((b.type == (u32)EQ_OFF && b.fade >= (u32)EQ_FADE_BLOCKS) || b.idle) continue;
             if (last != (u32)EQ_BANDS) eq_hold(x, n);    // between two bands that run
+            if (meter) {                                 // the sound is read, never written: its path is as it was
+                u32 c = eq_cycles();
+                eq_meter_take(x, e.ref, off);
+                e.meter_cycles += eq_cycles() - c;
+            }
             eq_band_run(b, x, n, side, e.was);
+            if (meter) {
+                u32 c = eq_cycles();
+                e.peak[i] = eq_meter_peak(x, e.ref, off, e.peak[i]);
+                e.meter_cycles += eq_cycles() - c;
+            }
             last = i;
         }
         eq_out(x, n);

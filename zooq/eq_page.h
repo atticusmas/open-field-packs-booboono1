@@ -10,6 +10,7 @@
 
 #include "eq_filter.h"
 #include "eq_glyphs.h"
+#include "eq_animals.h"
 
 // ---------------------------------------------------------------- colours (RGB565, the base's OP1F_COLOUR's formula)
 
@@ -316,5 +317,68 @@ void eq_paint_page(S& s, const EqPageIn& page) {
     if (page.effect_off) {
         int pen = (int)EQ_MIDDLE_X - ((eq_ink_left(EQ_FACE_UNIT, EQ_SWITCHED_OFF) + eq_ink_right(EQ_FACE_UNIT, EQ_SWITCHED_OFF)) >> 1);
         eq_text(s, EQ_FACE_UNIT, EQ_SWITCHED_OFF, pen, (int)EQ_UNIT_Y + (int)EQ_ROW_STEP, EQ_DIM_INK);
+    }
+}
+
+// ---------------------------------------------------------------- the animals
+
+// Where each band's animal stands (D-04): the x of its anchor. Its y is EQ_ANIMAL_FOOT_Y, the row its feet stand on (or a
+// flier's centre), and a pose may move it by its own dy.
+static const int EQ_SPOT_X[4] = { 172, 228, 282, 334 };
+
+// What each band's spot shows: the animal (EQ_ANIMALS or more is none), its pose and whether it is hidden. effect_off hides
+// all four (D-14). eq_paint_page and EqPageIn paint the corners and the ground line and know nothing of the animals.
+struct EqAnimalIn { u32 animal, pose, hidden; };
+struct EqAnimalsIn { u32 effect_off; EqAnimalIn band[4]; };
+
+// Two cover bytes of 4 bits each from every byte of `in`, the first in the high half, as the 8-bit cover the paint call
+// takes: a level 0 to 15 times 17 gives 0 to 255. n is the number of bytes written (even); a multiply by a constant and a
+// shift: no division.
+static inline void eq_unpack4(const unsigned char* in, unsigned char* out, u32 n) {
+    for (u32 i = 0; i < (n >> 1); ++i) {
+        out[2u * i] = (unsigned char)((in[i] >> 4) * 17u);
+        out[2u * i + 1u] = (unsigned char)((in[i] & 15u) * 17u);
+    }
+}
+
+// The frame side's room for one sprite unpacked (used only when the cover is kept at 4 bits).
+static unsigned char eq_unpacked[EQ_ANIMAL_UNPACK_MOST];
+
+// One sprite of a pose, `colour` over its cover, its top left dx, dy from (x, y). Nothing for a sprite that is none.
+template <class S>
+void eq_paint_sprite(S& s, unsigned short id, int x, int y, unsigned colour) {
+    if (id == (unsigned short)EQ_SPRITE_NONE) return;
+    const EqSprite& sp = EQ_ANIMAL_SPRITES[id];
+    if (sp.w == 0 || sp.h == 0) return;
+    int w = (int)sp.w, h = (int)sp.h;
+    if (EQ_ANIMAL_COVER_BITS == 4) {
+        eq_unpack4(EQ_ANIMAL_COVER + sp.at, eq_unpacked, ((u32)w * (u32)h + 1u) & ~1u);
+        s.mask(x + (int)sp.dx, y + (int)sp.dy, w, h, eq_unpacked, w, colour);
+    } else {
+        s.mask(x + (int)sp.dx, y + (int)sp.dy, w, h, EQ_ANIMAL_COVER + sp.at, w, colour);
+    }
+}
+
+// One animal in one pose with its anchor at (x, y): its shadow in the unit grey, its ink, then its accent in the band's
+// colour. Nothing for an animal or a pose that does not exist.
+template <class S>
+void eq_paint_animal(S& s, u32 band, u32 animal, u32 pose, int x, int y) {
+    if (animal >= (u32)EQ_ANIMALS || pose >= (u32)EQ_POSES) return;
+    const EqPose& p = EQ_ANIMAL_POSES[animal * (u32)EQ_POSES + pose];
+    y += (int)p.dy;
+    eq_paint_sprite(s, p.shadow, x, y, EQ_UNIT_INK);
+    eq_paint_sprite(s, p.ink, x, y, EQ_NUMERAL_INK);
+    eq_paint_sprite(s, p.accent, x, y, EQ_BAND_INK[band & 3u]);
+}
+
+// The four animals, after the page: nothing while the effect is switched off (D-14), nothing for a band that is hidden or
+// has no animal.
+template <class S>
+void eq_paint_animals(S& s, const EqAnimalsIn& in) {
+    if (in.effect_off) return;
+    for (u32 b = 0; b < 4u; ++b) {
+        const EqAnimalIn& a = in.band[b];
+        if (a.hidden || a.animal >= (u32)EQ_ANIMALS) continue;
+        eq_paint_animal(s, b, a.animal, a.pose, EQ_SPOT_X[b], EQ_ANIMAL_FOOT_Y[a.animal]);
     }
 }

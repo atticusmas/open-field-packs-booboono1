@@ -29,6 +29,7 @@
 #include "build_r6e_card.h"
 #include "eq_filter.h"
 #include "eq_page.h"
+#include "eq_react.h"
 
 enum { ASK = 0, BLOCK_LEVEL_8 = 44, FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, SAID_MOST = 16, GESTURES_SAID_MOST = 64,
        COST_SAID_MOST = 256 };
@@ -72,6 +73,11 @@ static volatile u32 words[PLACES][BANDS] = { EQ_ROW_FIRST, EQ_ROW_FIRST, EQ_ROW_
                                              EQ_ROW_FIRST, EQ_ROW_FIRST, EQ_ROW_FIRST, EQ_ROW_FIRST, EQ_ROW_FIRST,
                                              EQ_ROW_FIRST, EQ_ROW_FIRST };
 static const u32 FIRST[BANDS] = EQ_ROW_FIRST;
+
+// What each band changes of the sound, for the page's animals: one word a band a place, the most of |out - in| over the last
+// 16 blocks in the EQ's own units (full scale 2^26), written by eq_process alone and read by the frame function. Nothing is
+// written for a place inside another pack (32 and up): it has no page.
+static volatile u32 levels[PLACES][BANDS];
 
 static inline u32 held(int v, u32 least, u32 most) { return v < (int)least ? least : v > (int)most ? most : (u32)v; }
 
@@ -135,6 +141,7 @@ extern "C" void eq_process(const Op1fEffectBlock* now) {
     eq_block(e, now->left, now->right, now->frames, set, now->fresh, &t1);
     u32 t2 = eq_cycles();
     cost_count(t1 - t0, t2 - t1, sections_run(e));
+    eq_meter_hand(e, now->place < (u32)PLACES ? levels[now->place] : 0);
 }
 
 // ---------------------------------------------------------------- keys and knobs, on the key thread
@@ -420,6 +427,9 @@ static void take_holds(u32 p, u32 ms) {
 // freq_seen: the turns of each frequency the frame has seen; a turn ends that corner's readout at once (an LFO is no turn).
 static struct { EqReadout band[BANDS]; u32 where; u32 freq_seen[BANDS]; } readouts;
 
+// What each band's animal is doing: the frame function's alone. The animals follow the place whose page is up.
+static EqReactAll animals;
+
 // What the input function noted since the last frame, onto the place whose page is up (nowhere when none is).
 static void take_gestures(u32 p, u32 ms) {
     for (u32 b = 0; b < (u32)BANDS; ++b) {
@@ -484,9 +494,11 @@ struct PackSink {
 // page's input is filled field by field: a whole-struct copy or clear might call memcpy or memset, which the pack may not.
 static void paint(void* canvas, u32 where, u32 how, u32 ms) {
     EqPageIn page;
+    u32 index[BANDS];
     page.effect_off = (how & (u32)OP1F_SHOWN_OFF) != 0;
     for (u32 b = 0; b < (u32)BANDS; ++b) {
         u32 w = where < (u32)PLACES ? keeps.mine[where][b] : FIRST[b];
+        index[b] = w_type(w);
         EqCornerIn& c = page.band[b];
         c.kind = kind_at(b, w);
         c.q = w_q(w);
@@ -499,6 +511,9 @@ static void paint(void* canvas, u32 where, u32 how, u32 ms) {
     }
     PackSink sink = { canvas };
     eq_paint_page(sink, page);
+    EqAnimalsIn anim;                                    // what eq_react.h decides: the animals are painted over the ground line
+    eq_animals_fill(anim, page, index, animals, ms);
+    eq_paint_animals(sink, anim);
 }
 
 static struct { u32 said, lines; } page;
@@ -554,6 +569,7 @@ extern "C" void eq_frame(const Op1fFrame* now) {
     u32 shown = up && ready ? where : (u32)PLACES;
     if (shown != readouts.where) {                       // the page left, or another place's came up: no stale readout
         for (u32 b = 0; b < (u32)BANDS; ++b) eq_readout_clear(readouts.band[b]);
+        eq_react_clear(animals);                         // nor a stale animal: the levels of this place are read afresh
         readouts.where = shown;
     }
     for (u32 b = 0; b < (u32)BANDS; ++b) {
@@ -562,6 +578,17 @@ extern "C" void eq_frame(const Op1fFrame* now) {
             readouts.freq_seen[b] = turns;
             eq_readout_clear(readouts.band[b]);
         }
+    }
+    if (shown < (u32)PLACES) {                           // the animals follow the place whose page is up
+        EqReactIn in[BANDS];
+        for (u32 b = 0; b < (u32)BANDS; ++b) {
+            u32 w = keeps.mine[shown][b];
+            in[b].word = levels[shown][b];
+            in[b].kind = kind_at(b, w);
+            in[b].gain = w_gain(w);
+            in[b].off = w_off(w);
+        }
+        eq_react_step(animals, in, now->ms);
     }
     take_holds(shown, now->ms);
     take_gestures(shown, now->ms);
