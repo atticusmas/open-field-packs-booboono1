@@ -3,8 +3,8 @@
 // the page looks right or works on the unit.
 //
 //   clang++ -std=c++14 -O2 -Wall -o /tmp/eq_page_tests tests_page.cpp && /tmp/eq_page_tests
-//   /tmp/eq_page_tests --preview DIR      also writes DIR/rest.ppm and DIR/board.ppm, each with an @2x twin (DIR: the
-//                                         session's scratch folder, never inside a repository)
+//   /tmp/eq_page_tests --preview DIR      also writes DIR/rest.ppm, board.ppm, off-band.ppm and effect-off.ppm, each
+//                                         with an @2x twin (DIR: the session's scratch folder, never inside a repository)
 //
 // Each check prints one line ending PASS or FAIL; the program prints "N failure(s)" and answers N.
 #include <cstdarg>
@@ -200,6 +200,15 @@ static void preview(const char* dir) {
     for (u32 b = 0; b < 4u; ++b) board.band[b].hz = BOARD_HZ[b];
     paint(board);
     write_both(dir, "board");
+    // Blue switched off by a hold; the whole effect switched off.
+    EqPageIn off = page_at(steps, 0);
+    off.band[0].off = 1;
+    paint(off);
+    write_both(dir, "off-band");
+    off = page_at(steps, 0);
+    off.effect_off = 1;
+    paint(off);
+    write_both(dir, "effect-off");
 }
 
 // ---------------------------------------------------------------- the checks
@@ -411,6 +420,87 @@ static void checks_corners() {
     check("C.", dashes_ok && dashes == 38 && boxes == 38, "the ground line is %d boxes of 2 x 1 at y 160, x = 128 + 6k, in #5A5A55 (want 38), and the page paints %d boxes in all", dashes, boxes);
 }
 
+static bool overlap(const Call& a, const Call& b);
+
+// A corner holding exactly its label, numeral and unit texts in the given colours (a corner's parts as painted in `sink`).
+static bool corner_is(u32 band, const char* label, unsigned label_ink, const char* numeral, unsigned numeral_ink, const char* unit, unsigned unit_ink) {
+    int step = eq_corner_bottom(band) ? (int)EQ_ROW_STEP : 0;
+    return part_is(band, PART_LABEL, EQ_FACE_LABEL, label, (int)EQ_LABEL_Y + step, label_ink) &&
+           part_is(band, PART_NUMERAL, EQ_FACE_BIG, numeral, (int)EQ_NUMERAL_Y + step, numeral_ink) &&
+           part_is(band, PART_UNIT, EQ_FACE_UNIT, unit, (int)EQ_UNIT_Y + step, unit_ink);
+}
+
+static void checks_off() {
+    // O. a band switched off by a hold (D-14, PAGE-05) and the whole effect switched off (D-15).
+    int first[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    static const char* const LABEL[4] = { "LOW SHELF", "BELL", "BELL", "HIGH SHELF" };
+    static const char* const NUMERAL[4] = { "101", "494", "2", "7.9" };
+    static const char* const UNIT[4] = { "HZ", "HZ", "KHZ", "KHZ" };
+    EqPageIn page = page_at(first, 0);
+    page.band[0].off = 1;
+    paint(page);
+    bool blue = corner_is(0, LABEL[0], EQ_OFF_INK, NUMERAL[0], EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    bool rest = true;
+    for (u32 b = 1; b < 4u; ++b) rest = rest && corner_is(b, LABEL[b], EQ_BAND_INK[b], NUMERAL[b], EQ_NUMERAL_INK, UNIT[b], EQ_UNIT_INK);
+    check("O.", blue, "blue switched off: label \"%s\", numeral \"%s\" and unit \"OFF\" all in #373D42: %s", LABEL[0], NUMERAL[0], blue ? "yes" : "NO");
+    check("O.", rest, "blue switched off: the other three corners are as at rest: %s", rest ? "yes" : "NO");
+    // The off band's numeral follows the heard value: two values give two numerals, each as the frequency text says.
+    int moved[4] = { 80, first[1], first[2], first[3] };
+    char text[12];
+    paint(page);
+    static unsigned short before[PIC_W * PIC_H];
+    std::memcpy(before, sink.pic, sizeof before);
+    EqPageIn again = page_kinds(KIND_FIRST, moved, 0);
+    again.band[0].off = 1;
+    paint(again);
+    bool follows = std::memcmp(before, sink.pic, sizeof before) != 0 &&
+                   corner_is(0, LABEL[0], EQ_OFF_INK, numeral_of(text, 80, 0), EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    check("O.", follows, "blue switched off: heard step 56 (\"101\") and step 80 (\"%s\") give two different numerals: %s", numeral_of(text, 80, 0), follows ? "yes" : "NO");
+    // Nothing heard while off: "-" and OFF.
+    u32 none[4] = { 0, 1, 1, 1 };
+    EqPageIn quiet = page_at(first, none);
+    quiet.band[0].off = 1;
+    paint(quiet);
+    bool dash = corner_is(0, LABEL[0], EQ_OFF_INK, "-", EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    check("O.", dash, "blue switched off with nothing heard: \"-\" and OFF in #373D42: %s", dash ? "yes" : "NO");
+    // The whole effect switched off: every corner an off band, SWITCHED OFF centred on the bottom unit line.
+    EqPageIn gone = page_at(first, 0);
+    gone.effect_off = 1;
+    paint(gone);
+    bool all_off = true;
+    for (u32 b = 0; b < 4u; ++b) all_off = all_off && corner_is(b, LABEL[b], EQ_OFF_INK, NUMERAL[b], EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    check("O.", all_off, "effect switched off: every corner's label, numeral and unit OFF are in #373D42: %s", all_off ? "yes" : "NO");
+    int x0 = 1 << 20, x1 = -1, y0 = 1 << 20, y1 = -1, masks = 0, colours = 0;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        if (c.is_box || c.x < 120 || c.x >= 360) continue;
+        ++masks;
+        if (c.colour == EQ_DIM_INK) ++colours;
+        if (c.x < x0) x0 = c.x;
+        if (c.x + c.w > x1) x1 = c.x + c.w;
+        if (c.y < y0) y0 = c.y;
+        if (c.y + c.h > y1) y1 = c.y + c.h;
+    }
+    int centre2 = x0 + x1;   // twice the centre
+    check("O.", masks == 11 && colours == 11 && centre2 >= 2 * 240 - 2 && centre2 <= 2 * 240 + 2 && y0 == 205 && y1 - 1 == 211,
+          "effect switched off: SWITCHED OFF is %d masks (%d in #8A8A84), ink columns %d..%d (centre %d.%d, want within 1 of 240), rows %d..%d (want 205..211)",
+          masks, colours, x0, x1 - 1, centre2 >> 1, (centre2 & 1) * 5, y0, y1 - 1);
+    int meets = 0;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& a = sink.calls[i];
+        if (a.is_box || a.x < 120 || a.x >= 360) continue;
+        for (int j = 0; j < sink.count; ++j) {
+            const Call& b = sink.calls[j];
+            if (!b.is_box && b.x >= 120 && b.x < 360) continue;
+            if (b.is_box && b.y == (int)EQ_GROUND_Y) continue;
+            if (overlap(a, b)) ++meets;
+        }
+    }
+    int ground = 0;
+    for (int i = 0; i < sink.count; ++i) if (sink.calls[i].is_box && sink.calls[i].y == (int)EQ_GROUND_Y) ++ground;
+    check("O.", meets == 0 && ground == 38, "effect switched off: SWITCHED OFF meets no corner's rectangle (%d overlaps) and the ground line is still drawn (%d dashes)", meets, ground);
+}
+
 // The palette (PAGE-02): every colour the page hands over is one of eight, and every pixel outside the rectangles it
 // painted is still 0. Run over every scene the tests paint.
 static int scenes_seen = 0, palette_faults = 0, stray_pixels = 0;
@@ -525,7 +615,7 @@ static void checks_glyphs() {
             if (!eq_glyph(EQ_FACE_LABEL, *c)) { labels = false; std::printf("   no LABEL glyph for '%c' of \"%s\"\n", *c, eq_kind_name(k)); }
     check("G.", labels && eq_kind_name(0)[0] == 0 && eq_kind_name(EQ_KINDS)[0] == 0 && std::strcmp(eq_kind_name(EQ_BELL), "BELL") == 0,
           "every byte of the kind names 1 to %d has a glyph in the LABEL face; kind 0 and kind %d have no name", (int)EQ_KINDS - 1, (int)EQ_KINDS);
-    static const char* const UNITS[6] = { "HZ", "KHZ", "DB", "Q", "OFF", "SWITCHED OFF" };
+    static const char* const UNITS[6] = { "HZ", "KHZ", "DB", "Q", "OFF", EQ_SWITCHED_OFF };
     for (int u = 0; u < 6; ++u) {
         bool covered = true;
         for (const char* c = UNITS[u]; *c; ++c)
@@ -580,6 +670,7 @@ int main(int argc, char** argv) {
     checks_placement();
     checks_corners();
     checks_adjacency();
+    checks_off();
     checks_glyphs();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,

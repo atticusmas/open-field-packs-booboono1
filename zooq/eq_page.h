@@ -167,12 +167,15 @@ struct EqCorner {
 
 // The corner of a band at rest (D-04): the kind's name in the band's colour, the frequency numeral, its unit in grey.
 // others_read is 1 while another corner shows a readout: the numeral is then dimmed. A band whose heard value is
-// missing shows "-" and no unit. Filled field by field: no struct copy.
+// missing shows "-" and no unit. A band switched off by a hold, or any band while the whole effect is switched off, is
+// drawn whole in the off colour with the unit OFF (D-14, D-15): its numeral still follows the heard value, and an off
+// corner is never dimmed further by others_read. (The off band's readout, plan 03, will come here.) Filled field by
+// field: no struct copy.
 static inline void eq_corner(u32 band, const EqCornerIn& in, u32 others_read, u32 effect_off, EqCorner& out) {
-    (void)effect_off;
+    u32 off = effect_off || in.off;
     const char* unit = "";
     out.label = eq_kind_name(in.kind);
-    out.label_ink = EQ_BAND_INK[band & 3u];
+    out.label_ink = off ? EQ_OFF_INK : EQ_BAND_INK[band & 3u];
     out.label_lit = 0;
     if (in.heard) {
         eq_hz_text(out.numeral, in.hz, &unit);
@@ -180,9 +183,9 @@ static inline void eq_corner(u32 band, const EqCornerIn& in, u32 others_read, u3
         out.numeral[0] = '-';
         out.numeral[1] = 0;
     }
-    out.numeral_ink = others_read ? EQ_DIM_INK : EQ_NUMERAL_INK;
-    out.unit = unit;
-    out.unit_ink = EQ_UNIT_INK;
+    out.numeral_ink = off ? EQ_OFF_INK : others_read ? EQ_DIM_INK : EQ_NUMERAL_INK;
+    out.unit = off ? "OFF" : unit;
+    out.unit_ink = off ? EQ_OFF_INK : EQ_UNIT_INK;
 }
 
 // A corner: the label, the numeral and the unit, left corners' ink from EQ_LEFT_X, right corners' ink to EQ_RIGHT_X, on
@@ -205,6 +208,10 @@ void eq_paint_ground(S& s) {
         s.box(x, (int)EQ_GROUND_Y, (int)EQ_DASH, 1, EQ_UNIT_INK);
 }
 
+// What stands on the bottom unit line, centred on the page, while the whole effect is switched off (D-15). It takes the
+// place of v7's bottom line; its colour is a default of ours.
+static const char EQ_SWITCHED_OFF[] = "SWITCHED OFF";
+
 template <class S>
 void eq_paint_page(S& s, const EqPageIn& page) {
     for (u32 b = 0; b < 4u; ++b) {
@@ -213,4 +220,8 @@ void eq_paint_page(S& s, const EqPageIn& page) {
         eq_paint_corner(s, b, c);
     }
     eq_paint_ground(s);
+    if (page.effect_off) {
+        int pen = (int)EQ_MIDDLE_X - ((eq_ink_left(EQ_FACE_UNIT, EQ_SWITCHED_OFF) + eq_ink_right(EQ_FACE_UNIT, EQ_SWITCHED_OFF)) >> 1);
+        eq_text(s, EQ_FACE_UNIT, EQ_SWITCHED_OFF, pen, (int)EQ_UNIT_Y + (int)EQ_ROW_STEP, EQ_DIM_INK);
+    }
 }
