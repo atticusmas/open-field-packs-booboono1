@@ -3,8 +3,10 @@
 // the page looks right or works on the unit.
 //
 //   clang++ -std=c++14 -O2 -Wall -o /tmp/eq_page_tests tests_page.cpp && /tmp/eq_page_tests
-//   /tmp/eq_page_tests --preview DIR      also writes DIR/rest.ppm, board.ppm, off-band.ppm and effect-off.ppm, each
-//                                         with an @2x twin (DIR: the session's scratch folder, never inside a repository)
+//   /tmp/eq_page_tests --preview DIR      also writes DIR/rest.ppm, board.ppm, off-band.ppm, effect-off.ppm, gain.ppm,
+//                                         gain-greyed.ppm, q-bell.ppm, q-cut.ppm, type.ppm, two-readouts.ppm and
+//                                         widest.ppm, each with an @2x twin (DIR: the session's scratch folder, never
+//                                         inside a repository)
 //
 // Each check prints one line ending PASS or FAIL; the program prints "N failure(s)" and answers N.
 #include <cstdarg>
@@ -217,6 +219,29 @@ static void preview(const char* dir) {
     static const u32 NOTCH_KINDS[4] = { EQ_LSHELF, EQ_NOTCH, EQ_BELL, EQ_HSHELF };
     paint(page_read(NOTCH_KINDS, 1, EQ_READ_GAIN, 36, 1));
     write_both(dir, "gain-greyed");
+    // A click: grey BELL at Q 2; blue HP 24 EXTREME with red LP 6 N/A; press+turn: ochre BAND PASS lit.
+    paint(page_read(KIND_FIRST, 2, EQ_READ_Q, EQ_GAIN_ZERO, 2));
+    write_both(dir, "q-bell");
+    static const u32 CUTS[4] = { EQ_HP24, EQ_BELL, EQ_BELL, EQ_LP6 };
+    EqPageIn cuts = page_read(CUTS, 0, EQ_READ_Q, EQ_GAIN_ZERO, 3);
+    cuts.band[3].readout = EQ_READ_Q;
+    paint(cuts);
+    write_both(dir, "q-cut");
+    static const u32 BPASS_KINDS[4] = { EQ_LSHELF, EQ_BPASS, EQ_BELL, EQ_HSHELF };
+    paint(page_read(BPASS_KINDS, 1, EQ_READ_TYPE, EQ_GAIN_ZERO, 1));
+    write_both(dir, "type");
+    EqPageIn two = page_read(KIND_FIRST, 0, EQ_READ_GAIN, 36, 1);
+    two.band[3].readout = EQ_READ_Q;
+    two.band[3].q = 2;
+    paint(two);
+    write_both(dir, "two-readouts");
+    // The widest readout of each corner at once: EXTREME on blue and red, -12.0 on ochre and grey.
+    static const u32 WIDE_KINDS[4] = { EQ_HP36, EQ_LSHELF, EQ_HSHELF, EQ_LP36 };
+    EqPageIn wide = page_read(WIDE_KINDS, 0, EQ_READ_Q, 0, 3);
+    for (u32 b = 1; b < 3u; ++b) { wide.band[b].readout = EQ_READ_GAIN; wide.band[b].gain = 0; }
+    wide.band[3].readout = EQ_READ_Q; wide.band[3].q = 3;
+    paint(wide);
+    write_both(dir, "widest");
 }
 
 // ---------------------------------------------------------------- the checks
@@ -381,13 +406,14 @@ static MacSink other;      // a second picture, for what one text paints alone
 
 // Does the part of the corner painted in `sink` hold exactly the masks of `text` painted alone in `face` and `colour`
 // (the same rectangles, in the same order, in the same colour)?
-static bool part_is(u32 band, int part, const EqFace& face, const char* text, int baseline, unsigned colour) {
+static bool part_is(u32 band, int part, const EqFace& face, const char* text, int baseline, unsigned colour, bool masks_only = false) {
     other.reset();
     eq_text_at(other, face, text, eq_corner_right(band), baseline, colour);
     int n = 0;
     for (int i = 0; i < sink.count; ++i) {
         const Call& c = sink.calls[i];
         if (!in_part(c, band, part)) continue;
+        if (masks_only && c.is_box) continue;
         if (n >= other.count) return false;
         const Call& e = other.calls[n++];
         if (c.is_box != e.is_box || c.x != e.x || c.y != e.y || c.w != e.w || c.h != e.h || c.colour != e.colour) return false;
@@ -430,12 +456,19 @@ static void checks_corners() {
 
 static bool overlap(const Call& a, const Call& b);
 
-// A corner holding exactly its label, numeral and unit texts in the given colours (a corner's parts as painted in `sink`).
-static bool corner_is(u32 band, const char* label, unsigned label_ink, const char* numeral, unsigned numeral_ink, const char* unit, unsigned unit_ink) {
+// A corner holding exactly its label, numeral and unit texts in the given colours (a corner's parts as painted in `sink`);
+// the numeral in `face` (the BIG face, or the MID face for a word). The label part's masks only: the lit label's underline
+// is a box, which the caller checks apart.
+static bool corner_in_face(u32 band, const char* label, unsigned label_ink, const EqFace& face, const char* numeral, unsigned numeral_ink,
+                           const char* unit, unsigned unit_ink) {
     int step = eq_corner_bottom(band) ? (int)EQ_ROW_STEP : 0;
-    return part_is(band, PART_LABEL, EQ_FACE_LABEL, label, (int)EQ_LABEL_Y + step, label_ink) &&
-           part_is(band, PART_NUMERAL, EQ_FACE_BIG, numeral, (int)EQ_NUMERAL_Y + step, numeral_ink) &&
+    return part_is(band, PART_LABEL, EQ_FACE_LABEL, label, (int)EQ_LABEL_Y + step, label_ink, true) &&
+           part_is(band, PART_NUMERAL, face, numeral, (int)EQ_NUMERAL_Y + step, numeral_ink) &&
            part_is(band, PART_UNIT, EQ_FACE_UNIT, unit, (int)EQ_UNIT_Y + step, unit_ink);
+}
+
+static bool corner_is(u32 band, const char* label, unsigned label_ink, const char* numeral, unsigned numeral_ink, const char* unit, unsigned unit_ink) {
+    return corner_in_face(band, label, label_ink, EQ_FACE_BIG, numeral, numeral_ink, unit, unit_ink);
 }
 
 static void checks_off() {
@@ -601,9 +634,9 @@ static const unsigned char* cover_of(const EqGlyph* g) { return EQ_COVER + g->at
 static void checks_glyphs() {
     // G. the BIG glyphs: inside the cap rows; a crisp stem on the 1; the 0's arcs touch the first and last rows at the
     // peak; no cover above the peak; a lighter stroke than a full pixel. These hold for any NUMERAL_STROKE from 0.4 to 1.0.
-    static const EqFace* const FACE[3] = { &EQ_FACE_BIG, &EQ_FACE_LABEL, &EQ_FACE_UNIT };
-    static const char* const FACE_NAME[3] = { "BIG", "LABEL", "UNIT" };
-    for (int f = 0; f < 3; ++f) {
+    static const EqFace* const FACE[4] = { &EQ_FACE_BIG, &EQ_FACE_LABEL, &EQ_FACE_UNIT, &EQ_FACE_MID };
+    static const char* const FACE_NAME[4] = { "BIG", "LABEL", "UNIT", "MID" };
+    for (int f = 0; f < 4; ++f) {
         bool inside = true;
         int glyphs = 0;
         for (int c = 32; c < 128; ++c) {
@@ -793,6 +826,223 @@ static void checks_gain_readout() {
     check("R.", std::memcmp(with_read, sink.pic, sizeof with_read) == 0, "effect off: a readout changes nothing on the page");
 }
 
+// The Q and type readouts, what a gesture shows, and the extended adjacency and encoding checks.
+
+static bool is_cut(u32 kind) { return kind >= (u32)EQ_HP6 && kind <= (u32)EQ_LP36; }
+
+// The boxes in the corner of a band (the lit label's underline), as the sink saw them.
+static int boxes_in(u32 band, Call* first) {
+    int n = 0;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        if (!c.is_box || !in_part(c, band, PART_ALL)) continue;
+        if (n == 0 && first) *first = c;
+        ++n;
+    }
+    return n;
+}
+
+// Four corners painted as eq_paint_page paints them (others_read from the readouts), without the ground line: the faults
+// of the adjacency check: a mask or box outside its corner's quadrant, inside Phase 7's area (x 128..351, y 90..159), or
+// meeting another corner's. The scene is noted for the palette check.
+static int scene_faults(const EqCornerIn in[4]) {
+    sink.reset();
+    int begin[4], end[4], faults = 0;
+    for (u32 o = 0; o < 4u; ++o) {
+        u32 others = 0;
+        for (u32 q = 0; q < 4u; ++q) if (q != o && in[q].readout != (u32)EQ_READ_NONE) others = 1;
+        EqCorner c;
+        eq_corner(o, in[o], others, 0, c);
+        begin[o] = sink.count;
+        eq_paint_corner(sink, o, c);
+        end[o] = sink.count;
+    }
+    for (u32 o = 0; o < 4u; ++o) {
+        bool right = eq_corner_right(o) != 0, bottom = eq_corner_bottom(o) != 0;
+        for (int i = begin[o]; i < end[o]; ++i) {
+            const Call& c = sink.calls[i];
+            bool x_ok = right ? c.x >= (int)EQ_MIDDLE_X : c.x + c.w <= (int)EQ_MIDDLE_X;
+            bool y_ok = bottom ? c.y >= 112 : c.y + c.h <= 112;
+            bool phase7 = c.x < 352 && c.x + c.w > 128 && c.y < 160 && c.y + c.h > 90;
+            if (!x_ok || !y_ok || phase7) ++faults;
+            for (u32 p = o + 1; p < 4u; ++p)
+                for (int j = begin[p]; j < end[p]; ++j) if (overlap(c, sink.calls[j])) ++faults;
+        }
+    }
+    note_scene();
+    return faults;
+}
+
+static void checks_q_type_readout() {
+    // R. eq_q_text.
+    struct QT { u32 kind; const char* t[4]; };
+    static const QT QTS[] = {
+        { EQ_BELL, { "0.5", "1", "2", "4" } }, { EQ_NOTCH, { "0.5", "1", "2", "4" } }, { EQ_BPASS, { "0.5", "1", "2", "4" } },
+        { EQ_LSHELF, { "0.5", "0.7", "1", "1.4" } }, { EQ_HSHELF, { "0.5", "0.7", "1", "1.4" } },
+        { EQ_HP12, { "FLAT", "MILD", "STRONG", "EXTREME" } }, { EQ_HP24, { "FLAT", "MILD", "STRONG", "EXTREME" } },
+        { EQ_HP36, { "FLAT", "MILD", "STRONG", "EXTREME" } }, { EQ_LP12, { "FLAT", "MILD", "STRONG", "EXTREME" } },
+        { EQ_LP24, { "FLAT", "MILD", "STRONG", "EXTREME" } }, { EQ_LP36, { "FLAT", "MILD", "STRONG", "EXTREME" } },
+        { EQ_HP6, { "N/A", "N/A", "N/A", "N/A" } }, { EQ_LP6, { "N/A", "N/A", "N/A", "N/A" } } };
+    for (unsigned i = 0; i < sizeof QTS / sizeof QTS[0]; ++i) {
+        bool ok = true;
+        for (u32 q = 0; q < 4u; ++q) if (std::strcmp(eq_q_text(QTS[i].kind, q), QTS[i].t[q]) != 0) ok = false;
+        check("R.", ok, "eq_q_text of kind %u (%s) for q 0 to 3 is \"%s\", \"%s\", \"%s\", \"%s\": %s", QTS[i].kind, eq_kind_name(QTS[i].kind),
+              QTS[i].t[0], QTS[i].t[1], QTS[i].t[2], QTS[i].t[3], ok ? "yes" : "NO");
+    }
+    // R. eq_readout_pick: gain over Q over type.
+    check("R.", eq_readout_pick(1, 0, 0) == (u32)EQ_READ_GAIN && eq_readout_pick(-1, 0, 0) == (u32)EQ_READ_GAIN && eq_readout_pick(0, 0, 1) == (u32)EQ_READ_Q &&
+                eq_readout_pick(0, 1, 0) == (u32)EQ_READ_TYPE && eq_readout_pick(0, -2, 0) == (u32)EQ_READ_TYPE && eq_readout_pick(1, 1, 1) == (u32)EQ_READ_GAIN &&
+                eq_readout_pick(0, 1, 1) == (u32)EQ_READ_Q && eq_readout_pick(0, 0, 0) == (u32)EQ_READ_NONE,
+          "eq_readout_pick: gain alone, click alone, kind alone, all three (gain), click and kind (Q), nothing (none)");
+
+    static const char* const LABEL[4] = { "LOW SHELF", "BELL", "BELL", "HIGH SHELF" };
+    static const char* const NUMERAL[4] = { "101", "494", "2", "7.9" };
+    static const char* const UNIT[4] = { "HZ", "HZ", "KHZ", "KHZ" };
+    // R. a Q readout on a bell: grey BELL, Q 2: numeral "2" and unit Q in the band's grey, the others dimmed.
+    paint(page_read(KIND_FIRST, 2, EQ_READ_Q, EQ_GAIN_ZERO, 2));
+    bool q_bell = corner_is(2, "BELL", EQ_BAND_INK[2], "2", EQ_BAND_INK[2], "Q", EQ_BAND_INK[2]);
+    check("R.", q_bell, "grey BELL with a Q readout at Q 2: numeral \"2\" and unit Q in the band's colour: %s", q_bell ? "yes" : "NO");
+    bool q_dim = others_dimmed(2, LABEL, NUMERAL, UNIT);
+    check("R.", q_dim, "the other three corners keep their labels and units, their numerals in #8A8A84: %s", q_dim ? "yes" : "NO");
+    // R. every cut: the resonance words and N/A in the MID face on the numeral's baseline.
+    static const u32 HP[4] = { EQ_HP6, EQ_HP12, EQ_HP24, EQ_HP36 }, LP[4] = { EQ_LP6, EQ_LP12, EQ_LP24, EQ_LP36 };
+    bool words = true, rows = true;
+    int bad = 0;
+    for (u32 side = 0; side < 2u; ++side)
+        for (u32 k = 0; k < 4u; ++k)
+            for (u32 q = 0; q < 4u; ++q) {
+                u32 band = side ? 3u : 0u, kind = side ? LP[k] : HP[k];
+                u32 kinds[4] = { KIND_FIRST[0], KIND_FIRST[1], KIND_FIRST[2], KIND_FIRST[3] };
+                kinds[band] = kind;
+                paint(page_read(kinds, band, EQ_READ_Q, EQ_GAIN_ZERO, q));
+                const char* want = eq_q_text(kind, q);
+                bool ok = corner_in_face(band, eq_kind_name(kind), EQ_BAND_INK[band], EQ_FACE_MID, want, EQ_BAND_INK[band], "Q", EQ_BAND_INK[band]);
+                if (!ok) { words = false; ++bad; }
+                Ink ink = ink_of(band, PART_NUMERAL);
+                bool bottom = eq_corner_bottom(band) != 0, right = eq_corner_right(band) != 0;
+                int top_row = bottom ? 180 : 62, last_row = bottom ? 195 : 77;
+                if (!(ink.any && ink.y0 == top_row && ink.y1 - 1 == last_row && (right ? ink.x1 == 458 : ink.x0 == 22))) {
+                    rows = false;
+                    std::printf("   kind %u q %u \"%s\": ink columns %d..%d rows %d..%d\n", kind, q, want, ink.x0, ink.x1 - 1, ink.y0, ink.y1 - 1);
+                }
+            }
+    check("R.", words, "a Q readout on every cut at every Q (%d scenes) shows its word or N/A in EQ_FACE_MID in the band's colour, the unit Q (%d wrong)", 32, bad);
+    check("R.", rows, "those words: ink rows 62..77 on the top row and 180..195 on the bottom row, left ink at x 22 or right ink ending at 458");
+    {
+        static const u32 K[4] = { EQ_LSHELF, EQ_HP24, EQ_BELL, EQ_HSHELF };
+        paint(page_read(K, 0, EQ_READ_Q, EQ_GAIN_ZERO, 3));
+        Ink ink = ink_of(0, PART_NUMERAL);
+        bool one_mask_each = ink.masks == 7 && ink.boxes == 0;
+        check("R.", one_mask_each, "blue HP 24 at Q 3 reads EXTREME: 7 masks (%d), ink columns %d..%d, rows %d..%d", ink.masks, ink.x0, ink.x1 - 1, ink.y0, ink.y1 - 1);
+        static const u32 L[4] = { EQ_LSHELF, EQ_BELL, EQ_BELL, EQ_LP6 };
+        paint(page_read(L, 3, EQ_READ_Q, EQ_GAIN_ZERO, 1));
+        bool na = corner_in_face(3, "LP 6", EQ_BAND_INK[3], EQ_FACE_MID, "N/A", EQ_BAND_INK[3], "Q", EQ_BAND_INK[3]);
+        check("R.", na, "red LP 6 with a Q readout reads N/A in EQ_FACE_MID in red with the unit Q: %s", na ? "yes" : "NO");
+    }
+    // R. a type readout: the label lit (#ECECE6 with a 1 px underline in the band's colour), the numeral still the frequency.
+    static const u32 TK[4] = { EQ_LSHELF, EQ_BPASS, EQ_BELL, EQ_HSHELF };
+    paint(page_read(TK, 1, EQ_READ_TYPE, EQ_GAIN_ZERO, 1));
+    bool lit = corner_is(1, "BAND PASS", EQ_NUMERAL_INK, "494", EQ_NUMERAL_INK, "HZ", EQ_UNIT_INK);
+    Call under = { 0, 0, 0, 0, 0, 0 };
+    int n = boxes_in(1, &under);
+    int w = eq_ink_right(EQ_FACE_LABEL, "BAND PASS") - eq_ink_left(EQ_FACE_LABEL, "BAND PASS");
+    bool line = n == 1 && under.x == (int)EQ_LEFT_X && under.w == w && under.h == 1 && under.y == 154 && under.colour == EQ_BAND_INK[1];
+    check("R.", lit, "ochre BAND PASS with a type readout: label in #ECECE6, numeral \"494\" in #ECECE6, unit HZ in #5A5A55: %s", lit ? "yes" : "NO");
+    check("R.", line, "its underline: %d box, x %d, w %d (the label's ink %d), h %d, row %d (want 154), in the band's colour", n, under.x, under.w, w, under.h, under.y);
+    static const char* const REST_LABEL[4] = { "LOW SHELF", "BAND PASS", "BELL", "HIGH SHELF" };
+    static const char* const REST_NUMERAL[4] = { "101", "494", "2", "7.9" };
+    bool t_dim = others_dimmed(1, REST_LABEL, REST_NUMERAL, UNIT);
+    check("R.", t_dim, "the other three numerals are dimmed by a type readout too: %s", t_dim ? "yes" : "NO");
+    static const u32 TG[4] = { EQ_LSHELF, EQ_BELL, EQ_NOTCH, EQ_HSHELF };
+    paint(page_read(TG, 2, EQ_READ_TYPE, EQ_GAIN_ZERO, 1));
+    n = boxes_in(2, &under);
+    w = eq_ink_right(EQ_FACE_LABEL, "NOTCH") - eq_ink_left(EQ_FACE_LABEL, "NOTCH");
+    check("R.", n == 1 && under.x + under.w == (int)EQ_RIGHT_X && under.w == w && under.y == 36 && under.h == 1 && under.colour == EQ_BAND_INK[2],
+          "grey NOTCH (top right) with a type readout: its underline ends at 458 (%d), is %d wide (the label's ink %d), on row %d (want 36)", under.x + under.w, under.w, w, under.y);
+    // Without a type readout no corner has a box.
+    paint(page_read(KIND_FIRST, 0, EQ_READ_GAIN, 36, 1));
+    check("R.", boxes_in(0, 0) + boxes_in(1, 0) + boxes_in(2, 0) + boxes_in(3, 0) == 0, "a gain readout draws no underline");
+    // Two corners with readouts at once: each shows its own, the other two dim.
+    EqPageIn two = page_read(KIND_FIRST, 0, EQ_READ_GAIN, 36, 1);
+    two.band[3].readout = EQ_READ_Q;
+    two.band[3].q = 2;
+    paint(two);
+    bool both = corner_is(0, "LOW SHELF", EQ_BAND_INK[0], "+6.0", EQ_BAND_INK[0], "DB", EQ_BAND_INK[0]) &&
+                corner_is(3, "HIGH SHELF", EQ_BAND_INK[3], "1", EQ_BAND_INK[3], "Q", EQ_BAND_INK[3]) &&
+                corner_is(1, "BELL", EQ_BAND_INK[1], "494", EQ_DIM_INK, "HZ", EQ_UNIT_INK) &&
+                corner_is(2, "BELL", EQ_BAND_INK[2], "2", EQ_DIM_INK, "KHZ", EQ_UNIT_INK);
+    check("R.", both, "two readouts at once (blue gain, red Q): each shows its own, the other two numerals dim: %s", both ? "yes" : "NO");
+
+    // R. encoding: every numeric Q text and every gain text in the BIG face, the words and N/A in the MID face.
+    bool numeric = true, mid = true;
+    for (u32 k = 1; k < (u32)EQ_KINDS; ++k)
+        for (u32 q = 0; q < 4u; ++q) {
+            const char* t = eq_q_text(k, q);
+            const EqFace& face = is_cut(k) ? EQ_FACE_MID : EQ_FACE_BIG;
+            for (const char* c = t; *c; ++c) if (!eq_glyph(face, *c)) { (is_cut(k) ? mid : numeric) = false; std::printf("   no glyph for '%c' of \"%s\"\n", *c, t); }
+        }
+    check("R.", numeric && mid, "every numeric Q text is covered by the BIG face, FLAT, MILD, STRONG, EXTREME and N/A by the MID face");
+    check("R.", EQ_FACE_MID.cap == EQ_MID_CAP && EQ_MID_CAP == 16 && sizeof EQ_COVER <= 20000u,
+          "the MID face has cap %d (want 16); EQ_COVER is %u bytes (at most 20000)", (int)EQ_MID_CAP, (unsigned)sizeof EQ_COVER);
+
+    // A. every readout each band can show, with its offered kinds: nothing meets, nothing leaves its quadrant or enters Phase 7's area.
+    u32 widest_kind[4];
+    int wide_step[4];
+    char text[12];
+    for (u32 b = 0; b < 4u; ++b) {
+        int most = -1, ww = -1;
+        for (u32 k = 0; k < OFFERED[b]; ++k) {
+            const char* t = eq_kind_name(OFFERS[b][k]);
+            int wd = eq_ink_right(EQ_FACE_LABEL, t) - eq_ink_left(EQ_FACE_LABEL, t);
+            if (wd > most) { most = wd; widest_kind[b] = OFFERS[b][k]; }
+        }
+        wide_step[b] = (int)STEP_LEAST[b];
+        for (int s = (int)STEP_LEAST[b]; s <= (int)STEP_MOST[b]; ++s) {
+            const char* t = numeral_of(text, s, b);
+            int wd = eq_ink_right(EQ_FACE_BIG, t) - eq_ink_left(EQ_FACE_BIG, t);
+            if (wd > ww) { ww = wd; wide_step[b] = s; }
+        }
+    }
+    for (u32 b = 0; b < 4u; ++b) {
+        int scenes = 0, faults = 0;
+        for (u32 k = 0; k < OFFERED[b]; ++k) {
+            static const u32 WHAT[3] = { EQ_READ_GAIN, EQ_READ_Q, EQ_READ_TYPE };
+            for (int r = 0; r < 3; ++r)
+                for (u32 v = 0; v < 5u; ++v) {          // gain 0 and 48 for a gain readout, Q 0 to 3 otherwise; type once
+                    if (r == 2 && v > 0u) break;
+                    if (r == 1 && v > 3u) break;
+                    if (r == 0 && v > 1u) break;
+                    EqCornerIn in[4];
+                    for (u32 o = 0; o < 4u; ++o) {
+                        in[o].kind = widest_kind[o]; in[o].q = 1; in[o].gain = EQ_GAIN_ZERO; in[o].off = 0; in[o].heard = 1; in[o].readout = 0;
+                        in[o].hz = eq_hz_of((u32)wide_step[o]);
+                    }
+                    in[b].kind = OFFERS[b][k];
+                    in[b].readout = WHAT[r];
+                    in[b].gain = r == 0 ? (v ? (u32)EQ_GAINS - 1u : 0u) : (u32)EQ_GAIN_ZERO;
+                    in[b].q = r == 1 ? v : 1u;
+                    faults += scene_faults(in);
+                    ++scenes;
+                }
+        }
+        check("A.", faults == 0, "%s with each of its %u kinds showing each readout (gain -12.0 and +12.0, Q 0 to 3, type): %d scenes, %d faults",
+              CORNER[b], (unsigned)OFFERED[b], scenes, faults);
+    }
+    // All four corners at their widest readout at once: EXTREME on blue and red, -12.0 on the middle two, labels lit.
+    {
+        EqCornerIn in[4];
+        static const u32 K[4] = { EQ_HP36, EQ_BELL, EQ_HSHELF, EQ_LP36 };
+        for (u32 o = 0; o < 4u; ++o) {
+            in[o].kind = K[o]; in[o].q = 3; in[o].gain = 0; in[o].off = 0; in[o].heard = 1; in[o].hz = eq_hz_of((u32)wide_step[o]);
+            in[o].readout = (o == 1u || o == 2u) ? (u32)EQ_READ_GAIN : (u32)EQ_READ_Q;
+        }
+        int faults = scene_faults(in);
+        in[1].readout = EQ_READ_TYPE; in[2].readout = EQ_READ_TYPE;
+        faults += scene_faults(in);
+        check("A.", faults == 0, "all four corners at their widest readouts at once (EXTREME on blue and red, -12.0, then lit labels): %d faults", faults);
+    }
+}
+
 int main(int argc, char** argv) {
     checks_numerals();
     checks_text();
@@ -802,6 +1052,7 @@ int main(int argc, char** argv) {
     checks_off();
     checks_glyphs();
     checks_gain_readout();
+    checks_q_type_readout();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,
           "over %d painted scenes every colour is one of the eight of the palette (%d faults) and every pixel outside the painted rectangles is 0 (%d strays)",
