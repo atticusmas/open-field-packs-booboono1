@@ -190,6 +190,8 @@ static void write_both(const char* dir, const char* name) {
     check("P.", ok, "preview written to %s and %s", one, two);
 }
 
+static EqPageIn page_read(const u32 kinds[4], u32 b, u32 what, u32 gain, u32 q);
+
 static void preview(const char* dir) {
     int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
     paint(page_at(steps, 0));
@@ -209,6 +211,12 @@ static void preview(const char* dir) {
     off.effect_off = 1;
     paint(off);
     write_both(dir, "effect-off");
+    // Board N's gain frame: blue LOW SHELF +6.0 DB, the others dimmed; and the greyed gain of an ochre notch.
+    paint(page_read(KIND_FIRST, 0, EQ_READ_GAIN, 36, 1));
+    write_both(dir, "gain");
+    static const u32 NOTCH_KINDS[4] = { EQ_LSHELF, EQ_NOTCH, EQ_BELL, EQ_HSHELF };
+    paint(page_read(NOTCH_KINDS, 1, EQ_READ_GAIN, 36, 1));
+    write_both(dir, "gain-greyed");
 }
 
 // ---------------------------------------------------------------- the checks
@@ -664,6 +672,127 @@ static void checks_glyphs() {
     check("G.", (int)EQ_BIG_PEAK < 255, "the BIG peak is %d, below 255: a stroke lighter than a full pixel", (int)EQ_BIG_PEAK);
 }
 
+// ---------------------------------------------------------------- readouts (gain, Q, type)
+
+// A page of the first settings at the given kinds, with `what` shown on band `b` (gain `gain`, Q `q`).
+static EqPageIn page_read(const u32 kinds[4], u32 b, u32 what, u32 gain, u32 q) {
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    EqPageIn page = page_kinds(kinds, steps, 0);
+    page.band[b].readout = what;
+    page.band[b].gain = gain;
+    page.band[b].q = q;
+    return page;
+}
+
+// The other three corners as at rest but with their numerals dimmed.
+static bool others_dimmed(u32 shown_band, const char* const label[4], const char* const numeral[4], const char* const unit[4]) {
+    bool ok = true;
+    for (u32 b = 0; b < 4u; ++b) {
+        if (b == shown_band) continue;
+        ok = ok && corner_is(b, label[b], EQ_BAND_INK[b], numeral[b], EQ_DIM_INK, unit[b], EQ_UNIT_INK);
+    }
+    return ok;
+}
+
+static void checks_gain_readout() {
+    // R. eq_gain_text.
+    struct GT { u32 gain; const char* text; };
+    static const GT GAIN_TEXTS[] = { { 24, "0.0" }, { 25, "+0.5" }, { 36, "+6.0" }, { 48, "+12.0" }, { 0, "-12.0" }, { 23, "-0.5" } };
+    char text[12];
+    for (unsigned i = 0; i < sizeof GAIN_TEXTS / sizeof GAIN_TEXTS[0]; ++i) {
+        eq_gain_text(text, GAIN_TEXTS[i].gain);
+        check("R.", std::strcmp(text, GAIN_TEXTS[i].text) == 0, "gain %u reads \"%s\" (want \"%s\")", GAIN_TEXTS[i].gain, text, GAIN_TEXTS[i].text);
+    }
+    bool all_texts = true, covered = true;
+    for (u32 g = 0; g < (u32)EQ_GAINS; ++g) {
+        eq_gain_text(text, g);
+        int half = (int)g - (int)EQ_GAIN_ZERO, a = half < 0 ? -half : half;
+        char want[12];
+        if (half == 0) std::snprintf(want, sizeof want, "0.0");
+        else std::snprintf(want, sizeof want, "%c%d.%d", half < 0 ? '-' : '+', a / 2, (a % 2) * 5);
+        if (std::strcmp(text, want) != 0) { all_texts = false; std::printf("   gain %u reads \"%s\" (want \"%s\")\n", g, text, want); }
+        for (const char* c = text; *c; ++c) if (!eq_glyph(EQ_FACE_BIG, *c)) covered = false;
+    }
+    check("R.", all_texts, "every gain text of gains 0 to %d is the sign, the whole dB, a dot and .0 or .5 (zero \"0.0\")", (int)EQ_GAINS - 1);
+    check("R.", covered, "every byte of every gain text has a glyph in the BIG face");
+    // R. eq_has_gain and eq_gain_after (D-13): the function take_gestures calls.
+    bool has = true;
+    for (u32 k = 1; k < (u32)EQ_KINDS; ++k) {
+        u32 want = k == (u32)EQ_BELL || k == (u32)EQ_LSHELF || k == (u32)EQ_HSHELF;
+        if ((eq_has_gain(k) != 0) != (want != 0)) has = false;
+    }
+    check("R.", has, "eq_has_gain is true for bell, low shelf and high shelf, false for the other kinds 1 to %d", (int)EQ_KINDS - 1);
+    check("R.", eq_gain_after(EQ_BELL, 30, 3) == 33 && eq_gain_after(EQ_BELL, 47, 5) == 48 && eq_gain_after(EQ_LSHELF, 1, -5) == 0 &&
+                eq_gain_after(EQ_HSHELF, 24, 0) == 24 && eq_gain_after(EQ_HSHELF, 24, 60) == 48 && eq_gain_after(EQ_HSHELF, 24, -60) == 0,
+          "eq_gain_after: bell 30+3 = %u, bell 47+5 held at %u, low shelf 1-5 held at %u, high shelf 24+0 = %u", eq_gain_after(EQ_BELL, 30, 3),
+          eq_gain_after(EQ_BELL, 47, 5), eq_gain_after(EQ_LSHELF, 1, -5), eq_gain_after(EQ_HSHELF, 24, 0));
+    bool kept = eq_gain_after(EQ_NOTCH, 30, 3) == 30 && eq_gain_after(EQ_BPASS, 30, -3) == 30;
+    static const int STEPS[4] = { 1, -1, 60, -60 };
+    for (u32 k = 1; k <= 8u; ++k)
+        for (int i = 0; i < 4; ++i) if (eq_gain_after(k, 30, STEPS[i]) != 30) kept = false;
+    for (u32 k = (u32)EQ_NOTCH; k <= (u32)EQ_BPASS; ++k)
+        for (int i = 0; i < 4; ++i) if (eq_gain_after(k, 30, STEPS[i]) != 30) kept = false;
+    check("R.", kept, "eq_gain_after leaves gain 30 at 30 for every cut, the notch and the band-pass, for steps +1, -1, +60, -60 (D-13)");
+    // R. the readout's timing, wrap-safe.
+    EqReadout r;
+    r.what = 0; r.until = 0;
+    eq_readout_set(r, EQ_READ_GAIN, 1000);
+    check("R.", eq_readout_live(r, 1000) == (u32)EQ_READ_GAIN && eq_readout_live(r, 2499) == (u32)EQ_READ_GAIN && eq_readout_live(r, 2500) == 0,
+          "a readout set at ms 1000 is live at 1000 and 2499 and not at 2500");
+    eq_readout_set(r, EQ_READ_GAIN, 2000);
+    check("R.", eq_readout_live(r, 3499) == (u32)EQ_READ_GAIN && eq_readout_live(r, 3500) == 0, "set again at 2000 it is live at 3499 and not at 3500");
+    eq_readout_set(r, EQ_READ_Q, 0xFFFFFC00u);
+    check("R.", eq_readout_live(r, 0xFFFFFFFFu) == (u32)EQ_READ_Q && eq_readout_live(r, 0x00000100u) == (u32)EQ_READ_Q &&
+                eq_readout_live(r, 0xFFFFFC00u + (u32)EQ_READOUT_MS) == 0 && (u32)EQ_READOUT_MS == 1500u,
+          "set at ms 0xFFFFFC00 it is live at 0xFFFFFFFF and at 0x100 (the clock wrapped) and not at 0xFFFFFC00 + 1500");
+    eq_readout_clear(r);
+    check("R.", eq_readout_live(r, 0xFFFFFC01u) == 0, "after eq_readout_clear it is not live");
+    EqReadout none;
+    none.what = 0; none.until = 1u << 31;
+    check("R.", eq_readout_live(none, 0) == 0, "a readout whose what is 0 is never live");
+
+    // R. the corners. Board N's gain frame: blue LOW SHELF +6.0 DB, the other three dimmed.
+    static const char* const LABEL[4] = { "LOW SHELF", "BELL", "BELL", "HIGH SHELF" };
+    static const char* const NUMERAL[4] = { "101", "494", "2", "7.9" };
+    static const char* const UNIT[4] = { "HZ", "HZ", "KHZ", "KHZ" };
+    paint(page_read(KIND_FIRST, 0, EQ_READ_GAIN, 36, 1));
+    bool shown = corner_is(0, "LOW SHELF", EQ_BAND_INK[0], "+6.0", EQ_BAND_INK[0], "DB", EQ_BAND_INK[0]);
+    check("R.", shown, "blue LOW SHELF gain 36 with a gain readout: label, numeral \"+6.0\" and unit DB all in blue: %s", shown ? "yes" : "NO");
+    bool dim = others_dimmed(0, LABEL, NUMERAL, UNIT);
+    check("R.", dim, "the other three corners keep their labels and units, their numerals in #8A8A84: %s", dim ? "yes" : "NO");
+    // The greyed gain: an ochre notch keeps its band-coloured label and shows the gain in #5A5A55.
+    static const u32 NOTCH_KINDS[4] = { EQ_LSHELF, EQ_NOTCH, EQ_BELL, EQ_HSHELF };
+    paint(page_read(NOTCH_KINDS, 1, EQ_READ_GAIN, 36, 1));
+    bool grey = corner_is(1, "NOTCH", EQ_BAND_INK[1], "+6.0", EQ_UNIT_INK, "DB", EQ_UNIT_INK);
+    check("R.", grey, "ochre NOTCH gain 36 with a gain readout: label \"NOTCH\" in ochre, numeral \"+6.0\" and unit DB greyed in #5A5A55: %s", grey ? "yes" : "NO");
+    bool all_grey = true;
+    for (u32 k = 1; k < (u32)EQ_KINDS; ++k) {
+        if (k == (u32)EQ_BELL || k == (u32)EQ_LSHELF || k == (u32)EQ_HSHELF) continue;
+        u32 kinds[4] = { KIND_FIRST[0], k, KIND_FIRST[2], KIND_FIRST[3] };
+        paint(page_read(kinds, 1, EQ_READ_GAIN, 36, 1));
+        if (!part_is(1, PART_NUMERAL, EQ_FACE_BIG, "+6.0", (int)EQ_NUMERAL_Y + (int)EQ_ROW_STEP, EQ_UNIT_INK)) all_grey = false;
+    }
+    check("R.", all_grey, "every kind without gain (the cuts, notch, band-pass) shows the remembered gain greyed in #5A5A55");
+    // A readout wins over the off-band style; without it the corner is the off style.
+    EqPageIn off = page_read(KIND_FIRST, 0, EQ_READ_GAIN, 36, 1);
+    off.band[0].off = 1;
+    paint(off);
+    bool wins = corner_is(0, "LOW SHELF", EQ_BAND_INK[0], "+6.0", EQ_BAND_INK[0], "DB", EQ_BAND_INK[0]);
+    off.band[0].readout = 0;
+    paint(off);
+    bool style = corner_is(0, "LOW SHELF", EQ_OFF_INK, "101", EQ_OFF_INK, "OFF", EQ_OFF_INK);
+    check("R.", wins && style, "blue switched off: a gain readout shows in blue (%s); without it the corner is the off style (%s)", wins ? "yes" : "NO", style ? "yes" : "NO");
+    // The effect switched off: no readout shows and nothing is dimmed by one.
+    EqPageIn gone = page_read(KIND_FIRST, 0, EQ_READ_GAIN, 36, 1);
+    gone.effect_off = 1;
+    paint(gone);
+    static unsigned short with_read[PIC_W * PIC_H];
+    std::memcpy(with_read, sink.pic, sizeof with_read);
+    gone.band[0].readout = 0;
+    paint(gone);
+    check("R.", std::memcmp(with_read, sink.pic, sizeof with_read) == 0, "effect off: a readout changes nothing on the page");
+}
+
 int main(int argc, char** argv) {
     checks_numerals();
     checks_text();
@@ -672,6 +801,7 @@ int main(int argc, char** argv) {
     checks_adjacency();
     checks_off();
     checks_glyphs();
+    checks_gain_readout();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,
           "over %d painted scenes every colour is one of the eight of the palette (%d faults) and every pixel outside the painted rectangles is 0 (%d strays)",
