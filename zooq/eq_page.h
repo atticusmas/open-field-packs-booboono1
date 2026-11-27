@@ -145,6 +145,47 @@ int eq_text_at(S& s, const EqFace& f, const char* t, u32 right, int baseline, un
 
 // ---------------------------------------------------------------- the page
 
+// ---------------------------------------------------------------- gain, and what a readout is
+
+// The kinds that have a gain: the bell and the two shelves. Of the others the gain is remembered and shown greyed, and
+// shift + turn does not change it (D-13).
+static inline u32 eq_has_gain(u32 kind) { return kind == (u32)EQ_BELL || kind == (u32)EQ_LSHELF || kind == (u32)EQ_HSHELF; }
+
+// The gain (0 to EQ_GAINS - 1, EQ_GAIN_ZERO is 0 dB) after `steps` half-dB steps of shift + turn: held to its range for
+// a kind with gain, unchanged for a kind without (D-13).
+static inline u32 eq_gain_after(u32 kind, u32 gain, int steps) {
+    if (!eq_has_gain(kind)) return gain;
+    int g = (int)gain + steps;
+    return g < 0 ? 0u : g > (int)EQ_GAINS - 1 ? (u32)EQ_GAINS - 1u : (u32)g;
+}
+
+// The numeral of a gain in half dB: a sign for a gain that is not 0, the whole dB, a dot and .0 or .5: "+6.0", "-12.0",
+// "-0.5", and "0.0" for 0 dB. The unit (DB) is drawn apart. Whole numbers only, no division.
+static inline const char* eq_gain_text(char* out, u32 gain) {
+    int half = (int)gain - (int)EQ_GAIN_ZERO;
+    u32 at = 0;
+    if (half < 0) { out[at++] = '-'; half = -half; }
+    else if (half > 0) out[at++] = '+';
+    u32 whole = 0, a = (u32)half;
+    while (a >= 2u) { a -= 2u; ++whole; }
+    at = put_digits(out, at, whole);
+    out[at++] = '.';
+    out[at++] = a ? '5' : '0';
+    out[at] = 0;
+    return out;
+}
+
+// A readout: the value a gesture changes, shown in its corner for EQ_READOUT_MS after the last change (D-12). The frame
+// function times it from the milliseconds the base gives it; the compare is by the signed difference, so a clock that
+// wraps does no harm.
+enum { EQ_READ_NONE = 0, EQ_READ_GAIN = 1, EQ_READ_Q = 2, EQ_READ_TYPE = 3, EQ_READOUT_MS = 1500 };
+
+struct EqReadout { u32 what, until; };
+
+static inline void eq_readout_set(EqReadout& r, u32 what, u32 ms) { r.what = what; r.until = ms + (u32)EQ_READOUT_MS; }
+static inline void eq_readout_clear(EqReadout& r) { r.what = 0; }
+static inline u32 eq_readout_live(const EqReadout& r, u32 ms) { return r.what != 0 && (int)(ms - r.until) < 0 ? r.what : 0u; }
+
 // What a corner is painted from: the kind (an EQ_* number), the Q preset, the gain (0 to 48), whether the band is
 // switched off, whether the base gave the heard value, that value in Hz (held to the band's range), and the readout
 // being shown (0 none).
@@ -165,14 +206,16 @@ struct EqCorner {
     const char* unit; unsigned unit_ink;
 };
 
-// The corner of a band at rest (D-04): the kind's name in the band's colour, the frequency numeral, its unit in grey.
-// others_read is 1 while another corner shows a readout: the numeral is then dimmed. A band whose heard value is
-// missing shows "-" and no unit. A band switched off by a hold, or any band while the whole effect is switched off, is
-// drawn whole in the off colour with the unit OFF (D-14, D-15): its numeral still follows the heard value, and an off
-// corner is never dimmed further by others_read. (The off band's readout, plan 03, will come here.) Filled field by
-// field: no struct copy.
+// The corner of a band (D-04): the kind's name in the band's colour, the frequency numeral, its unit in grey, or, while
+// the band's readout is shown, the readout. others_read is 1 while another corner shows a readout: the numeral is then
+// dimmed. A band whose heard value is missing shows "-" and no unit. A band switched off by a hold, or any band while the
+// whole effect is switched off, is drawn whole in the off colour with the unit OFF (D-14, D-15): its numeral still
+// follows the heard value, and an off corner is never dimmed further by others_read. A readout wins over a band's off
+// style (a default of ours); the effect switched off wins over a readout (D-15). A gain readout (D-09) is the signed gain
+// and the unit DB in the band's colour, greyed when the kind has no gain (D-13). Filled field by field: no struct copy.
 static inline void eq_corner(u32 band, const EqCornerIn& in, u32 others_read, u32 effect_off, EqCorner& out) {
-    u32 off = effect_off || in.off;
+    u32 shown = effect_off ? 0u : in.readout;
+    u32 off = effect_off || (in.off && !shown);
     const char* unit = "";
     out.label = eq_kind_name(in.kind);
     out.label_ink = off ? EQ_OFF_INK : EQ_BAND_INK[band & 3u];
@@ -186,6 +229,12 @@ static inline void eq_corner(u32 band, const EqCornerIn& in, u32 others_read, u3
     out.numeral_ink = off ? EQ_OFF_INK : others_read ? EQ_DIM_INK : EQ_NUMERAL_INK;
     out.unit = off ? "OFF" : unit;
     out.unit_ink = off ? EQ_OFF_INK : EQ_UNIT_INK;
+    if (shown == (u32)EQ_READ_GAIN) {
+        eq_gain_text(out.numeral, in.gain);
+        out.numeral_ink = eq_has_gain(in.kind) ? EQ_BAND_INK[band & 3u] : EQ_UNIT_INK;
+        out.unit = "DB";
+        out.unit_ink = out.numeral_ink;
+    }
 }
 
 // A corner: the label, the numeral and the unit, left corners' ink from EQ_LEFT_X, right corners' ink to EQ_RIGHT_X, on
@@ -215,8 +264,11 @@ static const char EQ_SWITCHED_OFF[] = "SWITCHED OFF";
 template <class S>
 void eq_paint_page(S& s, const EqPageIn& page) {
     for (u32 b = 0; b < 4u; ++b) {
+        u32 others = 0;
+        for (u32 o = 0; o < 4u; ++o)
+            if (o != b && page.band[o].readout != (u32)EQ_READ_NONE) others = 1;
         EqCorner c;
-        eq_corner(b, page.band[b], 0, page.effect_off, c);
+        eq_corner(b, page.band[b], page.effect_off ? 0u : others, page.effect_off, c);
         eq_paint_corner(s, b, c);
     }
     eq_paint_ground(s);
