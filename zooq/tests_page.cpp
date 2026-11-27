@@ -203,8 +203,172 @@ static void checks_numerals() {
     }
 }
 
+// The numeral's value as Hz: whole hertz below 1 kHz, tenths of a kHz above (so a rounded kHz is comparable with Hz).
+static int shown_hz(const char* text, const char* unit) {
+    int whole = 0, tenths = 0;
+    const char* p = text;
+    while (*p >= '0' && *p <= '9') whole = whole * 10 + (*p++ - '0');
+    if (*p == '.') tenths = p[1] - '0';
+    return std::strcmp(unit, "HZ") == 0 ? whole : whole * 1000 + tenths * 100;
+}
+
+static void checks_text() {
+    // T. D-05 to D-07 on the hz_of the unit has shown since v1 (the blue top is 494; D-05's example says 495).
+    struct Want { int step; const char* text; const char* unit; };
+    static const Want WANT[] = { { 14, "30", "HZ" }, { 48, "80", "HZ" }, { 56, "101", "HZ" }, { 111, "494", "HZ" },
+                                 { 135, "987", "HZ" }, { 136, "1", "KHZ" }, { 138, "1.1", "KHZ" }, { 158, "1.9", "KHZ" },
+                                 { 159, "2", "KHZ" }, { 207, "7.9", "KHZ" }, { 222, "12.2", "KHZ" }, { 231, "15.8", "KHZ" } };
+    char text[12];
+    for (unsigned i = 0; i < sizeof WANT / sizeof WANT[0]; ++i) {
+        const char* unit = "?";
+        const char* got = eq_hz_text(text, eq_hz_of((u32)WANT[i].step), &unit);
+        check("T.", std::strcmp(got, WANT[i].text) == 0 && std::strcmp(unit, WANT[i].unit) == 0,
+              "step %d is %u Hz: \"%s\" %s (want \"%s\" %s)", WANT[i].step, eq_hz_of((u32)WANT[i].step), got, unit, WANT[i].text, WANT[i].unit);
+    }
+    struct Raw { u32 hz; const char* text; const char* unit; };
+    static const Raw RAW[] = { { 999, "999", "HZ" }, { 1000, "1", "KHZ" }, { 1949, "1.9", "KHZ" }, { 1950, "2", "KHZ" },
+                               { 2449, "2.4", "KHZ" }, { 2450, "2.5", "KHZ" }, { 12178, "12.2", "KHZ" } };
+    for (unsigned i = 0; i < sizeof RAW / sizeof RAW[0]; ++i) {
+        const char* unit = "?";
+        const char* got = eq_hz_text(text, RAW[i].hz, &unit);
+        check("T.", std::strcmp(got, RAW[i].text) == 0 && std::strcmp(unit, RAW[i].unit) == 0,
+              "%u Hz rounds to \"%s\" %s (want \"%s\" %s)", RAW[i].hz, got, unit, RAW[i].text, RAW[i].unit);
+    }
+    // No letter in any numeral; every byte of every numeral (and "-") has a glyph in the BIG face; the value shown
+    // never falls as the step rises; eq_hz_of is within 1 Hz of 20 x 2^(s/24).
+    bool no_letter = true, covered = true, rising = true;
+    int last = -1;
+    for (u32 s = 14; s <= 231u; ++s) {
+        const char* unit = "";
+        const char* got = eq_hz_text(text, eq_hz_of(s), &unit);
+        for (const char* c = got; *c; ++c) {
+            if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z')) no_letter = false;
+            if (!eq_glyph(EQ_FACE_BIG, *c)) covered = false;
+        }
+        int v = shown_hz(got, unit);
+        if (v < last) rising = false;
+        last = v;
+    }
+    check("T.", no_letter, "no numeral of steps 14 to 231 holds a letter (the unit is the unit's)");
+    check("T.", covered && eq_glyph(EQ_FACE_BIG, '-') != 0, "every byte of every numeral of steps 14 to 231, and \"-\", has a glyph in the BIG face");
+    check("T.", rising, "the value shown never falls as the step rises, 14 to 231");
+    double worst = 0;
+    for (u32 s = 0; s < (u32)EQ_STEPS; ++s) {
+        double exact = 20.0 * std::pow(2.0, s / 24.0), got = (double)eq_hz_of(s);
+        if (std::fabs(got - exact) > worst) worst = std::fabs(got - exact);
+    }
+    check("T.", worst <= 1.0, "eq_hz_of within %.3f Hz of 20 x 2^(s/24) for steps 0 to %d (limit 1)", worst, (int)EQ_STEPS - 1);
+}
+
+static void checks_placement() {
+    // L. for each corner, the narrowest and the widest numeral its band's range can show.
+    int first[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    char text[12];
+    int widest[4];
+    static unsigned short keep[PIC_W * PIC_H];
+    for (u32 b = 0; b < 4u; ++b) {
+        int narrow = -1, wide = -1, nw = 1 << 20, ww = -1;
+        for (int s = (int)STEP_LEAST[b]; s <= (int)STEP_MOST[b]; ++s) {
+            const char* t = numeral_of(text, s, b);
+            int w = eq_ink_right(EQ_FACE_BIG, t) - eq_ink_left(EQ_FACE_BIG, t);
+            if (w < nw) { nw = w; narrow = s; }
+            if (w > ww) { ww = w; wide = s; }
+        }
+        widest[b] = wide;
+        int picks[2] = { narrow, wide };
+        for (int k = 0; k < 2; ++k) {
+            int steps[4] = { first[0], first[1], first[2], first[3] };
+            steps[b] = picks[k];
+            paint(page_at(steps, 0));
+            const char* t = numeral_of(text, picks[k], b);
+            Ink ink = ink_of(b);
+            bool bottom = eq_corner_bottom(b) != 0, right = eq_corner_right(b) != 0;
+            int top_row = bottom ? 166 : 48, last_row = bottom ? 195 : 77;
+            bool ok = ink.any && (right ? ink.x1 == 458 : ink.x0 == 22) && ink.y0 == top_row && ink.y1 - 1 == last_row &&
+                      ink.masks == (int)std::strlen(t) && ink.boxes == 0;
+            check("L.", ok, "%s, %s numeral of its range (step %d) \"%s\": ink columns %d..%d, rows %d..%d, %d masks",
+                  CORNER[b], k ? "widest" : "narrowest", picks[k], t, ink.x0, ink.x1 - 1, ink.y0, ink.y1 - 1, ink.masks);
+        }
+        // A heard value outside the band's range is held to the range's end before it is shown.
+        int low[4] = { first[0], first[1], first[2], first[3] }, edge[4] = { first[0], first[1], first[2], first[3] };
+        low[b] = -40; edge[b] = (int)STEP_LEAST[b];
+        paint(page_at(low, 0));
+        std::memcpy(keep, sink.pic, sizeof keep);
+        paint(page_at(edge, 0));
+        bool same_low = std::memcmp(keep, sink.pic, sizeof keep) == 0;
+        low[b] = 400; edge[b] = (int)STEP_MOST[b];
+        paint(page_at(low, 0));
+        std::memcpy(keep, sink.pic, sizeof keep);
+        paint(page_at(edge, 0));
+        bool same_high = std::memcmp(keep, sink.pic, sizeof keep) == 0;
+        check("L.", same_low && same_high, "%s: a heard step of -40 or 400 is shown as the range's end (%u or %u)", CORNER[b], STEP_LEAST[b], STEP_MOST[b]);
+        // Nothing heard for this band alone: a dash, and the band's corner has nothing else.
+        u32 heard[4] = { 1, 1, 1, 1 };
+        heard[b] = 0;
+        paint(page_at(first, heard));
+        Ink ink = ink_of(b);
+        check("L.", ink.masks == 1 && ink.boxes == 0, "%s with nothing heard while the others are: %d mask(s) (the dash), %d box(es)", CORNER[b], ink.masks, ink.boxes);
+    }
+    // Ordering: the corners never overlap, so the painting order cannot change the picture (all four at their widest).
+    paint(page_at(widest, 0));
+    int overlaps = 0;
+    for (int i = 0; i < sink.count; ++i)
+        for (int j = i + 1; j < sink.count; ++j) {
+            const Call &a = sink.calls[i], &b = sink.calls[j];
+            bool same_corner = (a.x >= (int)EQ_MIDDLE_X) == (b.x >= (int)EQ_MIDDLE_X) && (a.y >= 120) == (b.y >= 120);
+            if (same_corner) continue;
+            if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) ++overlaps;
+        }
+    check("L.", overlaps == 0, "with every band at its widest numeral (steps %d %d %d %d) no mask of one corner meets another corner's (%d overlaps)",
+          widest[0], widest[1], widest[2], widest[3], overlaps);
+}
+
+static const unsigned char* cover_of(const EqGlyph* g) { return EQ_COVER + g->at; }
+
+static void checks_glyphs() {
+    // G. the BIG glyphs: inside the cap rows; a crisp stem on the 1; the 0's arcs touch the first and last rows at the
+    // peak; no cover above the peak; a lighter stroke than a full pixel. These hold for any NUMERAL_STROKE from 0.4 to 1.0.
+    bool inside = true;
+    int glyphs = 0;
+    for (int c = 32; c < 128; ++c) {
+        const EqGlyph* g = eq_glyph(EQ_FACE_BIG, (char)c);
+        if (!g) continue;
+        ++glyphs;
+        if (g->dy < -(int)EQ_BIG_CAP || (int)g->dy + (int)g->h > 0) inside = false;
+    }
+    check("G.", inside, "all %d BIG glyphs lie within the cap rows (dy >= -%d, dy + h <= 0)", glyphs, (int)EQ_BIG_CAP);
+    const EqGlyph* one = eq_glyph(EQ_FACE_BIG, '1');
+    const unsigned char* c1 = cover_of(one);
+    int best_rows = 0, best_col = -1;
+    for (int c = 0; c < (int)one->w; ++c) {
+        int rows = 0;
+        for (int r = 0; r < (int)one->h; ++r) {
+            bool peak = c1[r * one->w + c] == EQ_BIG_PEAK;
+            bool left = c == 0 || c1[r * one->w + c - 1] == 0, right = c == (int)one->w - 1 || c1[r * one->w + c + 1] == 0;
+            if (peak && left && right) ++rows;
+        }
+        if (rows > best_rows) { best_rows = rows; best_col = c; }
+    }
+    check("G.", best_rows >= 26, "the 1's stem: column %d is at the peak (%d) on %d rows with its neighbours at 0 (want at least 26)", best_col, (int)EQ_BIG_PEAK, best_rows);
+    const EqGlyph* zero = eq_glyph(EQ_FACE_BIG, '0');
+    const unsigned char* c0 = cover_of(zero);
+    bool top = false, bottom = false;
+    for (int c = 0; c < (int)zero->w; ++c) {
+        if (c0[c] == EQ_BIG_PEAK) top = true;
+        if (c0[(zero->h - 1) * zero->w + c] == EQ_BIG_PEAK) bottom = true;
+    }
+    check("G.", top && bottom, "the 0 has the peak cover in its top row (%s) and its bottom row (%s)", top ? "yes" : "no", bottom ? "yes" : "no");
+    unsigned most = 0;
+    for (unsigned i = 0; i < (unsigned)sizeof EQ_COVER; ++i) if (EQ_COVER[i] > most) most = EQ_COVER[i];
+    check("G.", most == (unsigned)EQ_BIG_PEAK, "the highest cover byte of the table is %u, the BIG peak %d", most, (int)EQ_BIG_PEAK);
+    check("G.", (int)EQ_BIG_PEAK < 255, "the BIG peak is %d, below 255: a stroke lighter than a full pixel", (int)EQ_BIG_PEAK);
+}
+
 int main(int argc, char** argv) {
     checks_numerals();
+    checks_text();
+    checks_placement();
+    checks_glyphs();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     std::printf("%d failure(s)\n", failures);
     return failures;
