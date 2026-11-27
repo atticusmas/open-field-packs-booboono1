@@ -1135,6 +1135,70 @@ static void checks_animals() {
           boosted.ink_found ? "yes" : "no", flat.most_word, flat.rest_frames, flat.frames);
 }
 
+// The whale (generated: eq_animals.h). A box is inclusive at both ends.
+struct Box { int x0, y0, x1, y1; };
+
+static bool sprite_box(unsigned short id, int ax, int ay, Box& b) {
+    if (id == (unsigned short)EQ_SPRITE_NONE) return false;
+    const EqSprite& sp = EQ_ANIMAL_SPRITES[id];
+    b.x0 = ax + (int)sp.dx;
+    b.y0 = ay + (int)sp.dy;
+    b.x1 = b.x0 + (int)sp.w - 1;
+    b.y1 = b.y0 + (int)sp.h - 1;
+    return true;
+}
+
+static void checks_whale() {
+    const int ax = EQ_SPOT_X[0], foot = EQ_ANIMAL_FOOT_Y[EQ_WHALE];
+    int ink_poses = 0, accent_poses = 0, loops_with_accent = 0, over = 0, outside = 0;
+    for (u32 q = 0; q < (u32)EQ_POSES; ++q) {
+        const EqPose& p = EQ_ANIMAL_POSES[(u32)EQ_WHALE * (u32)EQ_POSES + q];
+        Box b;
+        bool drawn = q <= 9u;
+        if (p.ink != (unsigned short)EQ_SPRITE_NONE) ++ink_poses;
+        if (p.accent != (unsigned short)EQ_SPRITE_NONE) { ++accent_poses; if (q >= 1u) ++loops_with_accent; }
+        unsigned short ids[3] = { p.ink, p.accent, p.shadow };
+        for (int k = 0; k < 3; ++k) {
+            if (!sprite_box(ids[k], ax, foot + (int)p.dy, b)) continue;
+            if (k < 2 && b.y1 >= (int)EQ_GROUND_Y) ++over;                       // ink or accent on the dashes' row or under it
+            if (b.x0 < 128 || b.x1 > 220 || b.y0 < 60 || b.y1 > 159) ++outside;   // the room the whale has
+        }
+        if (drawn && p.ink == (unsigned short)EQ_SPRITE_NONE) ++outside;
+    }
+    check("S. whale:", ink_poses == 10 && accent_poses == 10 && loops_with_accent == 9,
+          "REST and poses 1 to 9 each have an ink sprite (%d of 10) and an accent sprite (%d of 10; the spray for poses 1 to 9: %d)", ink_poses, accent_poses, loops_with_accent);
+    Box ink, belly;
+    const EqPose& rest = EQ_ANIMAL_POSES[(u32)EQ_WHALE * (u32)EQ_POSES];
+    bool have = sprite_box(rest.ink, ax, foot, ink) && sprite_box(rest.accent, ax, foot, belly);
+    check("S. whale:", have && ink.y1 == (int)EQ_GROUND_Y - 1, "the REST ink's lowest row is %d (the dashes are on row %d)", have ? ink.y1 : -1, (int)EQ_GROUND_Y);
+    check("S. whale:", have && belly.x0 >= ink.x0 && belly.x1 <= ink.x1 && belly.y0 > ink.y0 && belly.y1 < ink.y1,
+          "REST's accent is the belly lines only: its box x %d to %d, y %d to %d, inside the body's ink box x %d to %d, y %d to %d",
+          have ? belly.x0 : 0, have ? belly.x1 : 0, have ? belly.y0 : 0, have ? belly.y1 : 0, have ? ink.x0 : 0, have ? ink.x1 : 0, have ? ink.y0 : 0, have ? ink.y1 : 0);
+    check("S. whale:", over == 0, "no ink or accent of any pose reaches row %d or lower (%d sprites do)", (int)EQ_GROUND_Y, over);
+    check("S. whale:", outside == 0, "every mask of every pose lies within x 128 to 220 and y 60 to 159 (%d do not)", outside);
+    int top[3] = { 0, 0, 0 };
+    bool tall = true;
+    for (u32 s = 0; s < 3u; ++s) {                       // PEAK at strength 1 to 3: poses 4, 5, 6
+        const EqPose& p = EQ_ANIMAL_POSES[(u32)EQ_WHALE * (u32)EQ_POSES + 4u + s];
+        Box b;
+        if (!sprite_box(p.accent, ax, foot + (int)p.dy, b)) { tall = false; continue; }
+        top[s] = b.y0;
+    }
+    check("S. whale:", tall && top[2] < top[1] && top[1] < top[0],
+          "PEAK's spray reaches higher with the strength: its top row is %d, %d, %d at strength 1, 2, 3", top[0], top[1], top[2]);
+}
+
+// S. unpack: two cover bytes of 4 bits from every byte, the high half first, a level times 17.
+static void checks_unpack() {
+    static const unsigned char in[4] = { 0x0F, 0xF0, 0x81, 0x00 };
+    static const unsigned char want[8] = { 0, 255, 255, 0, 136, 17, 0, 0 };
+    unsigned char out[8];
+    eq_unpack4(in, out, 8);
+    bool ok = true;
+    for (int i = 0; i < 8; ++i) if (out[i] != want[i]) ok = false;
+    check("S. unpack:", ok, "0x0F 0xF0 0x81 0x00 give %d %d %d %d %d %d %d %d", out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[7]);
+}
+
 int main(int argc, char** argv) {
     checks_numerals();
     checks_text();
@@ -1146,6 +1210,8 @@ int main(int argc, char** argv) {
     checks_gain_readout();
     checks_q_type_readout();
     checks_animals();
+    checks_whale();
+    checks_unpack();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,
           "over %d painted scenes every colour is one of the eight of the palette (%d faults) and every pixel outside the painted rectangles is 0 (%d strays)",
