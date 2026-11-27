@@ -1,10 +1,13 @@
-// eq, step 4: the four-band EQ for open-field on OS 1.7.3. Through level 8 of the base (docs/level-8.md), level 7's
-// kept values (docs/level-7.md) and level 10's op1f_param_heard. The filters are eq_filter.h's, tested by tests.cpp.
+// eq, step 6: the four-band EQ for open-field on OS 1.7.3. Through level 8 of the base (docs/level-8.md), level 7's
+// kept values (docs/level-7.md) and level 10's op1f_param_heard. The filters are eq_filter.h's, tested by tests.cpp; the
+// page is in layout N, painted by eq_page.h with glyphs of our own (eq_glyphs.h, made by gen_glyphs.py), tested by
+// tests_page.cpp. Nothing on the page is drawn with the base's own text font.
 //
 // What the owner meets:
 //   `eq` in the unit's lists of effects. It stands on the unit's `nitro`: a sound saved with it keeps nitro's name and
 //   knobs, switched off, and plays dry without the pack.
-//   Four bands, one on each knob: blue, ochre, grey, red. On the EQ's page (T3):
+//   Four bands, one on each knob: blue, ochre, grey, red. On the EQ's page (T3), a corner for each band that shows its
+//   frequency as heard (so an LFO moves it), and these gestures:
 //     turn            the band's frequency (the effect's four values: the unit turns them, and the LFOs move them)
 //     shift + turn    its gain, -12 to +12 dB in half dB (kept even while the band's kind has none)
 //     click           its next Q preset, the last back to the first
@@ -22,6 +25,7 @@
 
 #include "build_r6e_card.h"
 #include "eq_filter.h"
+#include "eq_page.h"
 
 enum { ASK = 0, BLOCK_LEVEL_8 = 44, FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, SAID_MOST = 16, GESTURES_SAID_MOST = 64,
        COST_SAID_MOST = 256 };
@@ -319,27 +323,6 @@ static int read_kept(const char* t, u32* w) {
     return 1;
 }
 
-static u32 put_text(char* out, u32 at, const char* text) {
-    while (*text) out[at++] = *text++;
-    return at;
-}
-
-static u32 put_digits(char* out, u32 at, u32 n) {        // n from 0 to 99,999, no division
-    static const u32 TENS[5] = { 10000, 1000, 100, 10, 1 };
-    u32 started = 0;
-    for (u32 i = 0; i < 5u; ++i) {
-        u32 d = 0;
-        while (n >= TENS[i]) { n -= TENS[i]; ++d; }
-        if (d || started || i == 4u) { out[at++] = (char)('0' + d); started = 1; }
-    }
-    return at;
-}
-
-static u32 put_int(char* out, u32 at, int n) {
-    if (n < 0) { out[at++] = '-'; n = -n; }
-    return put_digits(out, at, (u32)n);
-}
-
 static void text_kept(const u32* w) {
     char* t = keeps.text;
     u32 at = put_text(t, 0, "{\"bands\":[");
@@ -469,94 +452,36 @@ extern "C" void eq_shown(unsigned where, unsigned how) {
     shown_how = how;
 }
 
-static const unsigned BAND[BANDS] = { OP1F_COLOUR(0x7a, 0xa4, 0xcc), OP1F_COLOUR(0xc9, 0xa2, 0x71),   // blue, ochre,
-                                      OP1F_COLOUR(0xb9, 0xbc, 0xaf), OP1F_COLOUR(0xff, 0x5b, 0x3b) };  // grey, red
-static const unsigned LIGHT_GREY = OP1F_COLOUR(0xcd, 0xd0, 0xc2);
-static const unsigned GREY = OP1F_COLOUR(0xa2, 0xa4, 0xa6);
-static const unsigned DARK_GREY = OP1F_COLOUR(0x37, 0x3d, 0x42);
-enum { FREQ_Y = 40, FREQ_SCALE = 3, UNIT_Y = 72, KIND_Y = 104, GAIN_Y = 132, Q_Y = 160, OFF_Y = 186, SMALL = 2,
-       SWITCHED_Y = 210, SWITCHED_SCALE = 1 };
-static const int MIDDLES[BANDS] = { 60, 180, 300, 420 };
+static_assert(EQ_COLOUR(0x7a, 0xa4, 0xcc) == OP1F_COLOUR(0x7a, 0xa4, 0xcc), "eq_page.h's colour is the base's");
 
-// 2^(k/24) for k = 0 to 23, in 65536ths.
-static const u32 STEP_RATIO[24] = { 65536, 67456, 69433, 71468, 73562, 75717, 77936, 80220, 82570, 84990, 87480, 90043,
-                                    92682, 95398, 98193, 101070, 104032, 107080, 110218, 113448, 116772, 120194, 123715, 127341 };
-
-// The frequency of step s in whole Hz: 20 x 2^(s/24), rounded. Octaves by subtraction: no division.
-static u32 hz_of(u32 s) {
-    u32 octave = 0;
-    while (s >= 24u && octave < 10u) { s -= 24u; ++octave; }
-    return (((20u * STEP_RATIO[s]) << octave) + 32768u) >> 16;
-}
-
-// "101" with unit "hz", or "2.5" with unit "khz" (one decimal, rounded) from 1,000 Hz up.
-static const char* hz_text(char* out, u32 hz, const char** unit) {
-    u32 at = 0;
-    if (hz < 1000u) {
-        at = put_digits(out, 0, hz);
-        *unit = "hz";
-    } else {
-        u32 tenths = 0;
-        hz += 50u;
-        while (hz >= 100u) { hz -= 100u; ++tenths; }
-        u32 whole = 0;
-        while (tenths >= 10u) { tenths -= 10u; ++whole; }
-        at = put_digits(out, 0, whole);
-        out[at++] = '.';
-        out[at++] = (char)('0' + tenths);
-        *unit = "khz";
+// What eq_page.h paints through: the base's paint calls, on this frame's canvas.
+struct PackSink {
+    void* canvas;
+    void mask(int x, int y, int w, int h, const unsigned char* cover, int stride, unsigned colour) {
+        op1f_paint_mask(canvas, x, y, w, h, cover, stride, colour);
     }
-    out[at] = 0;
-    return out;
-}
+    void box(int x, int y, int w, int h, unsigned colour) { op1f_paint_box(canvas, x, y, w, h, colour); }
+};
 
-static const char* gain_text(char* out, u32 g) {          // "+3.5db", "0db", "-12db"
-    int half = (int)g - GAIN_ZERO;
-    u32 at = 0;
-    if (half != 0) out[at++] = half > 0 ? '+' : '-';
-    u32 a = (u32)(half < 0 ? -half : half);
-    at = put_digits(out, at, a >> 1);
-    if (a & 1u) { out[at++] = '.'; out[at++] = '5'; }
-    at = put_text(out, at, "db");
-    out[at] = 0;
-    return out;
-}
-
-static const char KIND_NAMES[EQ_KINDS][10] = { "off", "hp 6", "hp 12", "hp 24", "hp 36", "lp 6", "lp 12", "lp 24", "lp 36",
-                                               "lo shelf", "hi shelf", "bell", "notch", "band" };
-static const char BELL_QS[4][6] = { "q 0.5", "q 1", "q 2", "q 4" };
-static const char SHELF_QS[4][6] = { "q 0.5", "q 0.7", "q 1", "q 1.4" };
-static const char RESONANCES[4][8] = { "flat", "mild", "strong", "extreme" };
-
-static void paint_centred(void* canvas, int middle, int y, const char* text, unsigned colour, int scale) {
-    int characters = 0;
-    while (text[characters]) ++characters;
-    op1f_paint_text(canvas, middle - (((6 * characters - 1) * scale) >> 1), y, text, colour, scale);
-}
-
+// The page of layout N (eq_page.h), the glyphs our own (eq_glyphs.h): the four frequency numerals, each as heard. The
+// page's input is filled field by field: a whole-struct copy or clear might call memcpy or memset, which the pack may not.
 static void paint(void* canvas, u32 where, u32 how) {
-    char text[12];
+    EqPageIn page;
+    page.effect_off = (how & (u32)OP1F_SHOWN_OFF) != 0;
     for (u32 b = 0; b < (u32)BANDS; ++b) {
         u32 w = where < (u32)PLACES ? keeps.mine[where][b] : FIRST[b];
-        u32 off = w_off(w), kind = kind_at(b, w);
-        unsigned colour = off ? GREY : BAND[b];
+        EqCornerIn& c = page.band[b];
+        c.kind = kind_at(b, w);
+        c.q = w_q(w);
+        c.gain = w_gain(w);
+        c.off = w_off(w);
+        c.readout = 0;
         int value = 0;
-        const char* unit = "";
-        const char* shown = "-";
-        if (op1f_param_heard(&op1f_card_eq, ASK, where, b, &value) == 0)
-            shown = hz_text(text, hz_of(held(value, STEP_LEAST[b], STEP_MOST[b])), &unit);
-        int m = MIDDLES[b];
-        paint_centred(canvas, m, FREQ_Y, shown, colour, FREQ_SCALE);
-        paint_centred(canvas, m, UNIT_Y, unit, colour, SMALL);
-        paint_centred(canvas, m, KIND_Y, KIND_NAMES[kind], LIGHT_GREY, SMALL);
-        u32 has_gain = kind == (u32)EQ_BELL || kind == (u32)EQ_LSHELF || kind == (u32)EQ_HSHELF;
-        paint_centred(canvas, m, GAIN_Y, gain_text(text, w_gain(w)), has_gain ? LIGHT_GREY : DARK_GREY, SMALL);
-        const char* q = eq_is_cut(kind) ? ((kind - 1u) & 3u ? RESONANCES[w_q(w)] : "n/a")
-                      : kind == (u32)EQ_LSHELF || kind == (u32)EQ_HSHELF ? SHELF_QS[w_q(w)] : BELL_QS[w_q(w)];
-        paint_centred(canvas, m, Q_Y, q, LIGHT_GREY, SMALL);
-        if (off) paint_centred(canvas, m, OFF_Y, "off", GREY, SMALL);
+        c.heard = op1f_param_heard(&op1f_card_eq, ASK, where, b, &value) == 0;
+        c.hz = c.heard ? eq_hz_of(held(value, STEP_LEAST[b], STEP_MOST[b])) : 0u;
     }
-    if (how & (u32)OP1F_SHOWN_OFF) paint_centred(canvas, 240, SWITCHED_Y, "switched off", GREY, SWITCHED_SCALE);
+    PackSink sink = { canvas };
+    eq_paint_page(sink, page);
 }
 
 static struct { u32 said, lines; } page;
