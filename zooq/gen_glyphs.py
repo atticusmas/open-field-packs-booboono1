@@ -10,6 +10,8 @@ unit does no drawing arithmetic of its own, and the Mac tests paint the very sam
 
   NUMERAL_STROKE  the weight of the numerals' strokes in pixels: 1.0 is a full pixel line, less is a lighter one. It is
                   the one number to change to make the numerals thinner or heavier (The owner tunes it on the preview).
+  LABEL_STROKE    the weight of the small faces' strokes (the LABEL capitals of 9 pixels and the UNIT capitals of 7): a
+                  full hairline, so the small capitals stay legible. Separate from NUMERAL_STROKE.
   COVER_FLOOR     a cover below this is dropped to 0.
 
 Design units: the baseline stroke centre is y = 0 and the cap stroke centre y = 1, x from 0 at the left stroke centre.
@@ -27,6 +29,8 @@ import os
 
 NUMERAL_STROKE = 0.7
 assert 0.4 <= NUMERAL_STROKE <= 1.0
+LABEL_STROKE = 1.0
+assert 0.4 <= LABEL_STROKE <= 1.0
 COVER_FLOOR = 8
 DOT_STROKE = 2.4            # the dot of a numeral is a small disc: a point drawn with this weight, capped at the peak
 
@@ -115,12 +119,127 @@ def big_glyphs(m):
     return g
 
 
+# ---------------------------------------------------------------- the small faces: capitals (LABEL, UNIT) and a few digits
+
+LABEL_CAP, UNIT_CAP = 9, 7
+SMALL_GAP = 2               # pixels of space after a glyph's ink, in both small faces
+
+
+def corner_tl(l, t, r):
+    return arc(l, l + 2 * r, t, t + 2 * r, 180, 90)
+
+
+def corner_tr(rt, t, r):
+    return arc(rt - 2 * r, rt, t, t + 2 * r, 90, 0)
+
+
+def corner_br(rt, b, r):
+    return arc(rt - 2 * r, rt, b - 2 * r, b, 0, -90)
+
+
+def corner_bl(l, b, r):
+    return arc(l, l + 2 * r, b - 2 * r, b, -90, -180)
+
+
+def ring(l, rt, t, b, r):
+    pts = corner_tl(l, t, r) + corner_tr(rt, t, r) + corner_br(rt, b, r) + corner_bl(l, b, r)
+    return pts + [pts[0]]
+
+
+def small_shape(ch, m, wd, r):
+    """The strokes of one capital or digit of a small face. wd: the distance between its outer stroke centres in pixels
+    (an even one has its middle stem on a pixel centre); r: the radius of its rounded corners in pixels."""
+    L, T, B = m.x(0), m.y(1), m.y(0)
+    R = L + wd
+    mid = (T + B) / 2.0
+    M = L + wd // 2
+    h = int(B - T)
+    rev = lambda pts: pts[::-1]
+    c_tr, c_tl, c_bl, c_br = corner_tr(R, T, r), corner_tl(L, T, r), corner_bl(L, B, r), corner_br(R, B, r)
+    if ch == 'A':
+        yb = B - h * 3 // 8
+        t = (B - yb) / float(B - T)
+        return [stroke([(L, B), (M, T), (R, B)]), stroke([(L + (M - L) * t, yb), (R - (R - M) * t, yb)])]
+    if ch == 'B':
+        ru = R - 1
+        s1 = [(L, B), (L, T), (ru - r, T)] + corner_tr(ru, T, r) + [(ru, mid - r)] + corner_br(ru, mid, r) + [(L, mid)]
+        s2 = [(L, mid), (R - r, mid)] + arc(R - 2 * r, R, mid, mid + 2 * r, 90, 0) + [(R, B - r)] + c_br + [(L, B)]
+        return [stroke(s1), stroke(s2)]
+    if ch == 'C':
+        return [stroke(rev(c_tr) + rev(c_tl) + rev(c_bl) + rev(c_br))]
+    if ch == 'D':
+        return [stroke([(L, B), (L, T), (R - r, T)] + c_tr + [(R, B - r)] + c_br + [(L, B)])]
+    if ch == 'E':
+        return [stroke([(R, T), (L, T), (L, B), (R, B)]), stroke([(L, mid), (R - 1, mid)])]
+    if ch == 'F':
+        return [stroke([(R, T), (L, T), (L, B)]), stroke([(L, mid), (R - 1, mid)])]
+    if ch == 'G':
+        return [stroke(rev(c_tr) + rev(c_tl) + rev(c_bl) + rev(c_br) + [(R, mid), (M, mid)])]
+    if ch == 'H':
+        return [stroke([(L, T), (L, B)]), stroke([(R, T), (R, B)]), stroke([(L, mid), (R, mid)])]
+    if ch == 'I':
+        sw = wd // 2
+        return [stroke([(M, T), (M, B)]), stroke([(M - sw, T), (M + sw, T)]), stroke([(M - sw, B), (M + sw, B)])]
+    if ch == 'K':
+        return [stroke([(L, T), (L, B)]), stroke([(R, T), (L, mid), (R, B)])]
+    if ch == 'L':
+        return [stroke([(L, T), (L, B), (R, B)])]
+    if ch == 'N':
+        return [stroke([(L, B), (L, T), (R, B), (R, T)])]
+    if ch == 'O':
+        return [stroke(ring(L, R, T, B, r))]
+    if ch == 'P':
+        return [stroke([(L, B), (L, T), (R - r, T)] + c_tr + [(R, mid - r)] + corner_br(R, mid, r) + [(L, mid)])]
+    if ch == 'Q':
+        return [stroke(ring(L, R, T, B, r)), stroke([(R - 2, B - 2), (R, B)])]
+    if ch == 'S':
+        return [stroke(rev(c_tr) + rev(c_tl) + [(L, mid - r)] + arc(L, L + 2 * r, mid - 2 * r, mid, 180, 270) + [(R - r, mid)] +
+                       arc(R - 2 * r, R, mid, mid + 2 * r, 90, 0) + [(R, B - r)] + c_br + c_bl)]
+    if ch == 'T':
+        return [stroke([(L, T), (R, T)]), stroke([(M, T), (M, B)])]
+    if ch == 'W':
+        q = wd // 3
+        return [stroke([(L, T), (L + q, B), (M, T + h * 3 // 8), (R - q, B), (R, T)])]
+    if ch == 'Z':
+        return [stroke([(L, T), (R, T), (L, B), (R, B)])]
+    if ch == '1':
+        return [stroke([(M - 2, T + 2), (M, T), (M, B)])]
+    if ch == '2':
+        return [stroke(c_tl + c_tr + [(R, mid - 1), (L, B), (R, B)])]
+    if ch == '3':
+        s1 = c_tl + c_tr + [(R, mid - r)] + corner_br(R, mid, r) + [(L + 2, mid)]
+        s2 = [(L + 2, mid), (R - r, mid)] + arc(R - 2 * r, R, mid, mid + 2 * r, 90, 0) + [(R, B - r)] + c_br + c_bl
+        return [stroke(s1), stroke(s2)]
+    if ch == '4':
+        sx, bar = R - 2, B - h * 3 // 8
+        return [stroke([(sx, B), (sx, T), (L, bar), (R, bar)])]
+    if ch == '6':
+        return [stroke(rev(c_tr) + rev(c_tl) + [(L, B - r)]), stroke(ring(L, R, T + h * 3 // 8, B, r))]
+    raise KeyError(ch)
+
+
+def small_glyphs(chars, width, wider, r):
+    """A builder for a small face: `chars` its characters, `width` the default stroke-centre width, `wider` a table of
+    per-glyph widths (the one place a glyph that reads poorly at this size is adjusted; the drawing stays our own)."""
+    def build(m):
+        g = {}
+        for ch in chars:
+            g[ch] = [] if ch == ' ' else small_shape(ch, m, wider.get(ch, width), r)
+        return g
+    return build
+
+
 class Face:
-    def __init__(self, name, cap, weight, space, gap, build):
-        self.name, self.cap, self.weight, self.space, self.gap, self.build = name, cap, weight, space, gap, build
+    def __init__(self, name, cap, weight, stroke_name, space, gap, build):
+        self.name, self.cap, self.weight, self.stroke_name, self.space, self.gap, self.build = \
+            name, cap, weight, stroke_name, space, gap, build
 
 
-FACES = [Face('BIG', BIG_CAP, NUMERAL_STROKE, 12, BIG_GAP, big_glyphs)]
+FACES = [Face('BIG', BIG_CAP, NUMERAL_STROKE, 'NUMERAL_STROKE', 12, BIG_GAP, big_glyphs),
+         Face('LABEL', LABEL_CAP, LABEL_STROKE, 'LABEL_STROKE', 4, SMALL_GAP,
+              small_glyphs(' ABCDEFGHILNOPSTW12346', 5, {'A': 6, 'T': 6, 'I': 4, 'W': 10, 'O': 6, '1': 4}, 2)),
+         Face('UNIT', UNIT_CAP, LABEL_STROKE, 'LABEL_STROKE', 3, SMALL_GAP,
+              small_glyphs(' BCDEFHIKOQSTWZ', 4, {'I': 2, 'W': 8}, 1))]
 
 
 # ---------------------------------------------------------------- the rasteriser
@@ -218,7 +337,7 @@ def main():
         enums.append("EQ_%s_PEAK = %d" % (face.name, peak_of(face.weight)))
     lines.append("enum { " + ", ".join(enums) + " };")
     for face in FACES:
-        lines.append("// %s: stroke weight %s (NUMERAL_STROKE in gen_glyphs.py), peak cover %d" % (face.name, repr(face.weight), peak_of(face.weight)))
+        lines.append("// %s: stroke weight %s (%s in gen_glyphs.py), peak cover %d" % (face.name, repr(face.weight), face.stroke_name, peak_of(face.weight)))
     lines.append("")
     lines.append("static const unsigned char EQ_COVER[%d] = {" % len(cover))
     at = 0
