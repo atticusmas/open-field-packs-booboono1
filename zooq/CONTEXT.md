@@ -1,6 +1,6 @@
 # open-field EQ: where the work stands
 
-Written 2026-11-26; step 4 built (not yet tried on the unit). Read this first in a new session, then
+Written 2026-11-26; steps 4 and 5 ran on the unit; step 6 (version 8, the T3 page) is built and not yet on the unit. Read this first in a new session, then
 `~/open-field/eq-handoff.md` and the spec.
 
 ## Sources of truth
@@ -30,13 +30,14 @@ Written 2026-11-26; step 4 built (not yet tried on the unit). Read this first in
 | Stock effect the EQ stands on | `nitro` (knob rows 64..16448, -32768..32767, 0..20643, 64..16448) |
 | Gain | ±12 dB in 0.5 dB steps (49 values) |
 | Frequency | Steps of a 24th of an octave above 20 Hz: f = 20 × 2^(s/24). "Feels okay" on the unit |
-| Band ranges (steps) | blue 14..111 (30–495 Hz), ochre and grey 48..222 (80 Hz–12.2 kHz), red 159..231 (2–15.8 kHz) |
+| Band ranges (steps) | blue 14..111 (30–494 Hz), ochre and grey 48..222 (80 Hz–12.2 kHz), red 159..231 (2–15.8 kHz) |
 | Q presets | As the spec: bell/notch/band-pass 0.5, 1, 2, 4; shelves 0.5, 0.7, 1.0, 1.4 |
 | Cut resonance (my choice, tune by ear) | Last section's Butterworth Q × 1, 1.5, 2.5, 4, capped at 8 (flat, mild, strong, extreme) |
 | Smoothing | Type changes crossfade over 16 blocks (23 ms), one band at a time (others wait their turn); corner glides 1/8 of the way per block; Q also at most 1/64 preset a block (93 ms a click); gain also at most 0.125 dB a block (0.28 s for 24 dB) |
 | Step 4 gestures (asked 2026-11-26) | Started in step 4: shift+turn gain, click next Q, press+turn kind. Hold (on/off) and shift+click (reset) in step 5 |
-| First Q preset | Index 1 (bell Q 1, shelf Q 0.7). First frequencies: blue 56 (101 Hz), ochre 111 (495 Hz), grey 159 (1.98 kHz), red 207 (7.9 kHz) |
+| First Q preset | Index 1 (bell Q 1, shelf Q 0.7). First frequencies: blue 56 (101 Hz), ochre 111 (494 Hz), grey 159 (1.98 kHz), red 207 (7.9 kHz) |
 | Headroom | Between two bands that run, held at 2 FS (2^27 internal); output at FS |
+| Page look (step 6, asked 2026-11-27) | The owner looked at the Mac previews and kept everything as previewed: `NUMERAL_STROKE` 0.7, `LABEL_STROKE` 1.0, sizes as settled the same day (numerals 30 px, label capitals 9 px, unit capitals 7 px, resonance words in the medium face, cap 16 px), and the ten defaults of ours: zero gain "0.0"; greyed gain #5A5A55; lit type label #ECECE6 with a 1 px underline in the band's colour; every readout dims the other three numerals to #8A8A84; N/A in the band's colour and the medium face; a readout on a switched-off band in the band's colour; SWITCHED OFF in the unit capitals, #8A8A84, at y 212, ground line kept; shift+click clears a readout, a frequency turn ends it, an LFO does not; gain over Q over type in one frame; the capitals' shapes and spacing. A look at Mac pictures only: the unit's screen decides at plan 05 |
 
 Only blue and red offer cuts, so the worst case is 3 + 1 + 1 + 3 = 8 filter sections, not the spec's 12.
 
@@ -44,14 +45,18 @@ Only blue and red offer cuts, so the worst case is 3 + 1 + 1 + 3 = 8 filter sect
 
 | File | What |
 | --- | --- |
-| `recipe.json` | The pack's recipe. Sources by absolute path. Version 4: effect `eq` on nitro, 4 values (blue, ochre, grey, red: the frequencies), 80,000 cycles declared in the recipe (from the v6 fade measurement; v6 itself was built with 84,000), 4,096 bytes of state a place; input `eq_input`; keeps ask `eq_bands` in synth, drum, master |
-| `eq.cpp` | The effect: `eq_process` builds 4 `EqSet` from the values and the place's setting words, calls `eq_block`. Input function notes gestures; frame function reads/writes `eq_bands`, applies gestures to the place whose page is up, paints a plain 4-column page (freq, kind, gain, Q) |
+| `recipe.json` | The pack's recipe. Sources by absolute path. Version 8 (step 6): effect `eq` on nitro, 4 values (blue, ochre, grey, red: the frequencies), 80,000 cycles declared, 4,096 bytes of state a place; input `eq_input`; keeps ask `eq_bands` in synth, drum, master. Its about text tells the gain rule and the readouts |
+| `eq.cpp` | The effect: `eq_process` builds 4 `EqSet` from the values and the place's setting words, calls `eq_block`. Input function notes gestures (and counts frequency turns); frame function reads/writes `eq_bands`, applies gestures to the place whose page is up (D-13: shift+turn keeps the gain only on a bell and the two shelves), keeps each band's readout for 1.5 s, and paints through `PackSink` (`op1f_paint_mask`, `op1f_paint_box`): the base's text font is no longer used |
+| `gen_glyphs.py` | Writes `eq_glyphs.h` from our own stroke drawings (lines and arcs, not traced from any font or picture): the BIG face (numerals, cap 30), LABEL (cap 9), UNIT (cap 7) and MID (cap 16, the resonance words and N/A). `NUMERAL_STROKE` (the numerals' and MID's weight) and `LABEL_STROKE` are the weight constants at its top |
+| `eq_glyphs.h` | Made by `gen_glyphs.py`: the four faces as cover masks (`EQ_COVER`, 9,513 bytes). Don't edit by hand |
+| `eq_page.h` | The page's pure code, shared by the pack and the Mac tests: palette, layout, frequency text, corners, readouts, the gain rule, the ground line, painting through a `Sink` template |
+| `tests_page.cpp` | Mac tests of the page (test letters N, T, L, G, C, P, A, O, R) with a Mac sink that blends as the base does; `--preview DIR` writes the page states as PPM (convert to PNG with `sips`; pictures stay in the scratchpad, never in a repository) |
 | `eq_filter.h` | All the filter code, shared by the pack and the tests (see "Filter design") |
 | `eq_tables.h` | Made by `gen_tables.py`: g = tan(πf/44100) for 232 steps in 2^30ths, cut 1/Q in 2^29ths, reciprocal seeds. Don't edit by hand |
 | `gen_tables.py` | Writes `eq_tables.h` |
 | `tests.cpp` | Tests on the Mac against a double-precision reference (A–H, below) |
 | `eq_card.s` | Made by the pack tool from the recipe. Don't edit by hand |
-| `out/eq.pack` | The last built pack (version 7, step 5, 26,324 bytes, SHA-256 `b13b021e…`, 80,000 cycles declared): adds hold (500 ms, no turn, no shift: band off/on; the click that ends it is not a Q) and shift+click (band's first settings, frequency via `op1f_param_set`) |
+| `out/eq.pack` | The last built pack (version 8, step 6, 40,320 bytes, SHA-256 first 8 hex `4d957e87`, 80,000 cycles declared): built, **not yet on the unit**. Adds the T3 page of layout N. The size and SHA-256 are those of the build from the plan-04 worktree; they are to be taken again from the rebuilt pack in this checkout. Version 7 (step 5, 26,324 bytes, `b13b021e…`) was the last on the unit: hold (500 ms, no turn, no shift: band off/on; the click that ends it is not a Q) and shift+click (band's first settings, frequency via `op1f_param_set`) |
 
 ## Commands
 
@@ -59,6 +64,10 @@ From `~/open-field`. The pack tool refuses to overwrite: delete the old card or 
 
 ```bash
 python3.12 -I ~/open-field-eq/gen_tables.py
+```
+
+```bash
+python3.12 -I ~/open-field-eq/gen_glyphs.py
 ```
 
 ```bash
@@ -72,6 +81,16 @@ rm -f ~/open-field-eq/out/eq.pack && python3.12 -I tools/pack_build.py build3 --
 ```bash
 clang++ -std=c++14 -O2 -Wall -o /tmp/eq_tests ~/open-field-eq/tests.cpp && /tmp/eq_tests
 ```
+
+```bash
+clang++ -std=c++14 -O2 -Wall -o /tmp/eq_page_tests ~/open-field-eq/tests_page.cpp && /tmp/eq_page_tests
+```
+
+```bash
+clang++ -std=c++11 -Wall -Werror -fsyntax-only ~/open-field-eq/tests_page.cpp
+```
+
+The page's previews (`/tmp/eq_page_tests --preview DIR`, then `sips -s format png` on each `.ppm`) go to a folder in the session scratchpad, never into a repository.
 
 Checks after each build:
 - `open-xy/local/toolchain/bin/bfin-elf-objdump -t build/eq.cpp.o | grep UND` must list only `op1f_*` names (no runtime library).
@@ -166,6 +185,25 @@ the first frame that sees the press (`presses`, `press_ms`); `held_press` (frame
 ignore that press's click. Shift+click counts in `resets`: taken on `OP1F_DOWN_SHIFT`, on `shift`, or when the press
 itself was shifted. On the unit (log of 2026-11-27 03:13): shift+click arrives as 54–57 and resets the band; a hold switches it off and on. The owner (2026-11-27): the 500 ms hold feels right; saving and loading a preset brings the settings back; it sounds correct. In fx train the EQ runs, but its page cannot be opened from the train: the owner sees the same for every pack's effect there, so it is a limit of fx train or the base today, not of this pack (step 7).
 Log lines `eq: <place>, band B: held: off` / `held: on again` / `shift+click: …`.
+
+## Step 6 (version 8, built 2026-11-27, not yet on the unit)
+
+The T3 page of layout N, from the design board. Four corners: blue top left, ochre bottom left, grey top right, red bottom right. Each corner has the band's type in capitals (in the band's colour), the frequency as a big numeral and its unit in grey (HZ, KHZ). A dashed ground line sits at the bottom middle. Nothing is painted inside x 128..351, y 90..159 (Phase 7's area).
+
+- **Made from our own drawings.** Numerals, labels and units are cover masks that `gen_glyphs.py` makes from our own stroke drawings (lines and arcs) and `op1f_paint_mask` paints. The base's text font is no longer used: the pack's only paint calls are `op1f_paint_mask` and `op1f_paint_box`.
+- **Sizes** are board N's: numerals 30 px of ink, label capitals 9 px, unit capitals 7 px (D-03 as revised, the owner's answer of 2026-11-27). The resonance words (FLAT, MILD, STRONG, EXTREME) and N/A stand in the numeral's place in a medium face, cap 16 px, on the numeral's baseline (D-10 as revised).
+- **Weight.** `NUMERAL_STROKE` is 0.7: lighter than the research prototype's 1.0, at the owner's request ("thinner lines for parameter numbers"), confirmed on the previews (2026-11-27). It also sets the medium face. `LABEL_STROKE` is 1.0 (a full hairline), so the small capitals stay legible.
+- **Frequency text** (D-05 to D-07): whole hertz below 1,000 Hz; from there tenths of a kilohertz, with the dot and the tenth left out when it is 0 ("2", "7.9", "10.2"). It follows the heard value held to the band's range, as before. Blue's top is 494 Hz, which is what `hz_of` shows (the figure every page since v1 has shown); the older 495 in this file was a slip.
+- **Readouts** (D-09 to D-12): a turn of the gain (shift+turn) shows the signed gain with DB, a click shows the Q (with the resonance word on a cut, N/A on 6 dB/oct), a press+turn lights the type label. Each shows in its band's corner for 1.5 s after the last change, timed by the frame function, and dims the other three numerals meanwhile.
+- **D-13**, the reason for version 8: shift+turn changes the gain only on a bell and the two shelves. On the other kinds the remembered gain is kept and its readout shows greyed.
+- **Off states** (D-14, D-15): a band switched off by a hold is drawn whole in dark grey with OFF as its unit; the effect switched off draws all four corners that way and SWITCHED OFF at the bottom. The ground line stays (D-16).
+- **Defaults of ours** (not from the board; the owner kept them all on the previews, 2026-11-27): zero gain reads "0.0"; the greyed gain is #5A5A55; the lit label is #ECECE6 with a 1 px underline in the band's colour two rows under it; every readout, a type change too, dims the other three numerals to #8A8A84; N/A is in the band's colour and the medium face; a readout on a switched-off band shows in the band's colour and the corner goes dark again when it ends; SWITCHED OFF is in the unit capitals, #8A8A84, centred at y 212; shift+click clears the band's readout, a turn of the frequency ends its corner's readout at once, an LFO does not; two gestures on one band in one frame show gain over Q over type; the capitals' shapes and spacing.
+
+**What ran, and where.** On the Mac only. `gen_glyphs.py` twice gives the same `eq_glyphs.h`. `tests_page.cpp` ends "0 failure(s)" at c++14, and passes the c++11 `-Werror -fsyntax-only` guard. `tests.cpp` (the filters, untouched) ends "0 failure(s)". The test letters are N (first settings), T (frequency text), L (corner edges and rows), G (glyphs), C (corners against their parts), P (palette: the eight colours, no stray pixel), A (every kind, every readout, the widest of everything at once: no overlap, nothing in the middle), O (off states) and R (readouts, gain rule, timer, Q texts). The card says version 8 (`0x44524143, 64, 10, 8`). The pack builds (`pack_build.py build3`) at 40,320 bytes, SHA-256 starting `4d957e87`; its undefined names are all `op1f_*`, with `op1f_paint_mask` and `op1f_paint_box` in and `op1f_paint_text` out. `publish_check.py --forms-only` answers 0. Previews of eleven page states (rest, board, off-band, effect-off, gain, gain-greyed, q-bell, q-cut, type, two-readouts, widest), each at 1x and 2x, are in the session scratchpad as PNG; none is in a repository.
+
+**This is not proof.** A Mac test, a build and a Mac picture say nothing of whether the unit's page looks right or is fast enough. The previews use the base's blend on black; the unit's screen may look different. `take_gestures`, the readout timer, the page-change clearing and D-13 on a real notch run only on the unit.
+
+**Still to try on the unit (plan 05):** that the page shows and reads right on the unit's screen; that a readout appears at once on a turn and ends 1.5 s later; that shift+turn on a notch leaves the gain alone; that the hold and shift+click of version 7 still work; the page's frame cost (v7: about 1 ms average, 8.3 ms most) and the audio cost (unchanged code; 80,000 declared).
 
 ## To try step 4 on the unit
 
