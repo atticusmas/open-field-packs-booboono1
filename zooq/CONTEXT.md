@@ -56,7 +56,7 @@ Only blue and red offer cuts, so the worst case is 3 + 1 + 1 + 3 = 8 filter sect
 | `gen_tables.py` | Writes `eq_tables.h` |
 | `tests.cpp` | Tests on the Mac against a double-precision reference (A–H, below) |
 | `eq_card.s` | Made by the pack tool from the recipe. Don't edit by hand |
-| `out/eq.pack` | The last built pack (version 8, step 6, 40,320 bytes, SHA-256 first 8 hex `4d957e87`, 80,000 cycles declared): built, **not yet on the unit**. Adds the T3 page of layout N. The size and SHA-256 are those of the build from the plan-04 worktree; they are to be taken again from the rebuilt pack in this checkout. Version 7 (step 5, 26,324 bytes, `b13b021e…`) was the last on the unit: hold (500 ms, no turn, no shift: band off/on; the click that ends it is not a Q) and shift+click (band's first settings, frequency via `op1f_param_set`) |
+| `out/eq.pack` | The last built pack (version 8, step 6, 40,320 bytes, SHA-256 first 8 hex `4d957e87`, 80,000 cycles declared): built, **not yet on the unit**. Adds the T3 page of layout N. The size and SHA-256 are those of the pack rebuilt in this checkout (the same bytes as the plan-04 worktree build). Version 7 (step 5, 26,324 bytes, `b13b021e…`) was the last on the unit: hold (500 ms, no turn, no shift: band off/on; the click that ends it is not a Q) and shift+click (band's first settings, frequency via `op1f_param_set`) |
 
 ## Commands
 
