@@ -929,7 +929,7 @@ static void checks_q_type_readout() {
     check("R.", words, "a Q readout on every cut at every Q (%d scenes) shows its word or N/A in EQ_FACE_MID in the band's colour, the unit Q (%d wrong)", 32, bad);
     check("R.", rows, "those words: ink rows 62..77 on the top row and 180..195 on the bottom row, left ink at x 22 or right ink ending at 458");
     {
-        static const u32 K[4] = { EQ_LSHELF, EQ_HP24, EQ_BELL, EQ_HSHELF };
+        static const u32 K[4] = { EQ_HP24, EQ_BELL, EQ_BELL, EQ_HSHELF };
         paint(page_read(K, 0, EQ_READ_Q, EQ_GAIN_ZERO, 3));
         Ink ink = ink_of(0, PART_NUMERAL);
         bool one_mask_each = ink.masks == 7 && ink.boxes == 0;

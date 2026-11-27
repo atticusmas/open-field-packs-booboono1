@@ -8,7 +8,8 @@
 //   knobs, switched off, and plays dry without the pack.
 //   Four bands, one on each knob: blue, ochre, grey, red. On the EQ's page (T3), a corner for each band that shows its
 //   frequency as heard (so an LFO moves it), and these gestures. The value a gesture changes shows in its corner for a
-//   second and a half after the last change, the other numerals dimmed:
+//   second and a half after the last change (gain, Q, or the kind's label lit), the other numerals dimmed; a turn of the
+//   frequency, or a shift + click, ends it at once:
 //     turn            the band's frequency (the effect's four values: the unit turns them, and the LFOs move them)
 //     shift + turn    its gain, -12 to +12 dB in half dB, on a bell and the shelves; on the other kinds (the cuts, the
 //                     notch, the band-pass) the remembered gain shows greyed and stays as it is
@@ -140,6 +141,7 @@ extern "C" void eq_process(const Op1fEffectBlock* now) {
 
 // Totals only the input function writes, single words; the frame function takes what changed since it last looked.
 static volatile int gain_turned[BANDS], kind_turned[BANDS];
+static volatile u32 freq_turned[BANDS];                  // turns of the frequency (the unit makes them): only counted here
 static volatile u32 q_clicked[BANDS], resets[BANDS];
 static volatile u32 presses[BANDS];                      // the knob's presses counted, a new press a new number
 static volatile u32 pressed, turned_in_press, shifted_press;   // knobs held down, turned or with shift, by bit
@@ -180,6 +182,7 @@ extern "C" int eq_input(const Op1fInput* e) {
             gain_turned[key] += e->turn;
             return 1;
         }
+        ++freq_turned[key];                              // counted, so the frame can end the corner's readout
         return 0;                                        // a turn: the unit turns the frequency
     }
     if (key - (u32)KEY_CLICK < (u32)BANDS) {             // a click: the next Q; with shift, the band's first settings
@@ -414,7 +417,8 @@ static void take_holds(u32 p, u32 ms) {
 }
 
 // The readouts of the four corners: which value each shows and until when. Written and read by the frame function only.
-static struct { EqReadout band[BANDS]; u32 where; } readouts;
+// freq_seen: the turns of each frequency the frame has seen; a turn ends that corner's readout at once (an LFO is no turn).
+static struct { EqReadout band[BANDS]; u32 where; u32 freq_seen[BANDS]; } readouts;
 
 // What the input function noted since the last frame, onto the place whose page is up (nowhere when none is).
 static void take_gestures(u32 p, u32 ms) {
@@ -429,6 +433,7 @@ static void take_gestures(u32 p, u32 ms) {
             keeps.mine[p][b] = FIRST[b];
             words[p][b] = FIRST[b];
             keeps.to_write |= 1u << p;
+            eq_readout_clear(readouts.band[b]);          // the band is back at its first settings: no readout
             int answer = op1f_param_set(&op1f_card_eq, ASK, p, b, STEP_FIRST[b]);
             say_gesture(p, b, answer == 0 ? "shift+click: its first settings" : "shift+click: its first settings, but not its frequency");
             continue;
@@ -445,7 +450,9 @@ static void take_gestures(u32 p, u32 ms) {
             words[p][b] = next;
             keeps.to_write |= 1u << p;
         }
-        if (gain != 0) eq_readout_set(readouts.band[b], EQ_READ_GAIN, ms);   // on a kind without gain it shows greyed
+        // Two gestures in one frame: the gain over the Q over the type (a gain on a kind without gain shows greyed).
+        u32 what = eq_readout_pick(gain, kind, clicks);
+        if (what != (u32)EQ_READ_NONE) eq_readout_set(readouts.band[b], what, ms);
         if (++keeps.gesture_lines <= (u32)GESTURES_SAID_MOST)
             op1f_log(3, LOG_FILE, 2, "eq: %s %u, band %u: press+turn %d, shift+turn %d, clicks %u: kind %u, gain %d, q %u",
                      place_name(p), place_number(p), b + 1u, kind, gain, clicks, t, (int)g - GAIN_ZERO, q);
@@ -548,6 +555,13 @@ extern "C" void eq_frame(const Op1fFrame* now) {
     if (shown != readouts.where) {                       // the page left, or another place's came up: no stale readout
         for (u32 b = 0; b < (u32)BANDS; ++b) eq_readout_clear(readouts.band[b]);
         readouts.where = shown;
+    }
+    for (u32 b = 0; b < (u32)BANDS; ++b) {
+        u32 turns = freq_turned[b];
+        if (turns != readouts.freq_seen[b]) {            // the frequency was turned: its corner goes back to it at once
+            readouts.freq_seen[b] = turns;
+            eq_readout_clear(readouts.band[b]);
+        }
     }
     take_holds(shown, now->ms);
     take_gestures(shown, now->ms);

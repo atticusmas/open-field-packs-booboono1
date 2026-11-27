@@ -186,6 +186,25 @@ static inline void eq_readout_set(EqReadout& r, u32 what, u32 ms) { r.what = wha
 static inline void eq_readout_clear(EqReadout& r) { r.what = 0; }
 static inline u32 eq_readout_live(const EqReadout& r, u32 ms) { return r.what != 0 && (int)(ms - r.until) < 0 ? r.what : 0u; }
 
+// The Q of a kind as a text (D-10): bell, notch and band-pass 0.5, 1, 2, 4; the shelves 0.5, 0.7, 1, 1.4; a cut of 12, 24
+// or 36 dB/oct a resonance name, which takes the numeral's place in the MID face; a cut of 6 dB/oct has no Q: N/A.
+static const char EQ_BELL_QS[4][4] = { "0.5", "1", "2", "4" };
+static const char EQ_SHELF_QS[4][4] = { "0.5", "0.7", "1", "1.4" };
+static const char EQ_RESONANCES[4][8] = { "FLAT", "MILD", "STRONG", "EXTREME" };
+
+static inline const char* eq_q_text(u32 kind, u32 q) {
+    q &= 3u;
+    if (eq_is_cut(kind)) return ((kind - 1u) & 3u) == 0u ? "N/A" : EQ_RESONANCES[q];
+    if (kind == (u32)EQ_LSHELF || kind == (u32)EQ_HSHELF) return EQ_SHELF_QS[q];
+    return EQ_BELL_QS[q];
+}
+
+// Which readout two or three gestures of one frame on one band show: the gain over the Q over the type. The arguments are
+// the steps of shift + turn and of press + turn, and the clicks of the knob, since the last frame.
+static inline u32 eq_readout_pick(int gain_steps, int kind_steps, u32 clicks) {
+    return gain_steps != 0 ? (u32)EQ_READ_GAIN : clicks != 0u ? (u32)EQ_READ_Q : kind_steps != 0 ? (u32)EQ_READ_TYPE : (u32)EQ_READ_NONE;
+}
+
 // What a corner is painted from: the kind (an EQ_* number), the Q preset, the gain (0 to 48), whether the band is
 // switched off, whether the base gave the heard value, that value in Hz (held to the band's range), and the readout
 // being shown (0 none).
@@ -200,9 +219,11 @@ static inline const char* eq_kind_name(u32 kind) { return kind < (u32)EQ_KINDS ?
 
 // What one corner shows, worked out before it is painted: its type label, its numeral and its unit, each with its
 // colour. label_lit is for the label's lit state (a readout is being shown); 0 at rest.
+// numeral_word is 1 when the numeral is a word (a resonance name or N/A): it is painted with the MID face on the numeral's
+// baseline, aligned like the numeral; 0 for digits, in the BIG face.
 struct EqCorner {
     const char* label; unsigned label_ink; u32 label_lit;
-    char numeral[8]; unsigned numeral_ink;
+    char numeral[8]; u32 numeral_word; unsigned numeral_ink;
     const char* unit; unsigned unit_ink;
 };
 
@@ -220,6 +241,7 @@ static inline void eq_corner(u32 band, const EqCornerIn& in, u32 others_read, u3
     out.label = eq_kind_name(in.kind);
     out.label_ink = off ? EQ_OFF_INK : EQ_BAND_INK[band & 3u];
     out.label_lit = 0;
+    out.numeral_word = 0;
     if (in.heard) {
         eq_hz_text(out.numeral, in.hz, &unit);
     } else {
@@ -234,6 +256,17 @@ static inline void eq_corner(u32 band, const EqCornerIn& in, u32 others_read, u3
         out.numeral_ink = eq_has_gain(in.kind) ? EQ_BAND_INK[band & 3u] : EQ_UNIT_INK;
         out.unit = "DB";
         out.unit_ink = out.numeral_ink;
+    } else if (shown == (u32)EQ_READ_Q) {                // D-10: the Q, the unit Q, both in the band's colour
+        const char* q = eq_q_text(in.kind, in.q);
+        out.numeral[put_text(out.numeral, 0, q)] = 0;
+        out.numeral_word = eq_is_cut(in.kind);           // a resonance name or N/A: the MID face
+        out.numeral_ink = EQ_BAND_INK[band & 3u];
+        out.unit = "Q";
+        out.unit_ink = out.numeral_ink;
+    } else if (shown == (u32)EQ_READ_TYPE) {             // D-11: the label lit, the numeral still the frequency
+        out.label_ink = EQ_NUMERAL_INK;
+        out.label_lit = 1;
+        out.numeral_ink = EQ_NUMERAL_INK;
     }
 }
 
@@ -243,8 +276,16 @@ template <class S>
 void eq_paint_corner(S& s, u32 band, const EqCorner& c) {
     u32 right = eq_corner_right(band);
     int step = eq_corner_bottom(band) ? (int)EQ_ROW_STEP : 0;
-    if (c.label[0]) eq_text_at(s, EQ_FACE_LABEL, c.label, right, (int)EQ_LABEL_Y + step, c.label_ink);
-    eq_text_at(s, EQ_FACE_BIG, c.numeral, right, (int)EQ_NUMERAL_Y + step, c.numeral_ink);
+    if (c.label[0]) {
+        eq_text_at(s, EQ_FACE_LABEL, c.label, right, (int)EQ_LABEL_Y + step, c.label_ink);
+        if (c.label_lit) {                               // D-11: the lit label's 1 px underline in the band's colour
+            int left = right ? (int)EQ_RIGHT_X - eq_ink_right(EQ_FACE_LABEL, c.label) + eq_ink_left(EQ_FACE_LABEL, c.label)
+                             : (int)EQ_LEFT_X;
+            s.box(left, (int)EQ_LABEL_Y + step + 2, eq_ink_right(EQ_FACE_LABEL, c.label) - eq_ink_left(EQ_FACE_LABEL, c.label), 1,
+                  EQ_BAND_INK[band & 3u]);
+        }
+    }
+    eq_text_at(s, c.numeral_word ? EQ_FACE_MID : EQ_FACE_BIG, c.numeral, right, (int)EQ_NUMERAL_Y + step, c.numeral_ink);
     if (c.unit[0]) eq_text_at(s, EQ_FACE_UNIT, c.unit, right, (int)EQ_UNIT_Y + step, c.unit_ink);
 }
 

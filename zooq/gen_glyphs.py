@@ -12,6 +12,8 @@ unit does no drawing arithmetic of its own, and the Mac tests paint the very sam
                   the one number to change to make the numerals thinner or heavier (The owner tunes it on the preview).
   LABEL_STROKE    the weight of the small faces' strokes (the LABEL capitals of 9 pixels and the UNIT capitals of 7): a
                   full hairline, so the small capitals stay legible. Separate from NUMERAL_STROKE.
+  The MID face (capitals of 16 pixels: the resonance words and N/A, which stand in the numeral's place) takes
+  NUMERAL_STROKE. EQ_COVER (all faces) must stay at most 20,000 bytes: the generator asserts it.
   COVER_FLOOR     a cover below this is dropped to 0.
 
 Design units: the baseline stroke centre is y = 0 and the cap stroke centre y = 1, x from 0 at the left stroke centre.
@@ -123,6 +125,8 @@ def big_glyphs(m):
 
 LABEL_CAP, UNIT_CAP = 9, 7
 SMALL_GAP = 2               # pixels of space after a glyph's ink, in both small faces
+MID_CAP = 16                # the medium face: the resonance words and N/A, on the numeral's baseline (D-10)
+MID_GAP = 3
 
 
 def corner_tl(l, t, r):
@@ -151,7 +155,7 @@ def small_shape(ch, m, wd, r):
     (an even one has its middle stem on a pixel centre); r: the radius of its rounded corners in pixels."""
     L, T, B = m.x(0), m.y(1), m.y(0)
     R = L + wd
-    mid = (T + B) / 2.0
+    mid = snap((T + B) / 2.0)           # a bar on a pixel centre: of the odd caps' middle row, and of the even cap's upper one
     M = L + wd // 2
     h = int(B - T)
     rev = lambda pts: pts[::-1]
@@ -184,8 +188,17 @@ def small_shape(ch, m, wd, r):
         return [stroke([(L, T), (L, B)]), stroke([(R, T), (L, mid), (R, B)])]
     if ch == 'L':
         return [stroke([(L, T), (L, B), (R, B)])]
+    if ch == 'M':
+        return [stroke([(L, B), (L, T), (M, T + h * 5 // 8), (R, T), (R, B)])]
     if ch == 'N':
         return [stroke([(L, B), (L, T), (R, B), (R, T)])]
+    if ch == 'R':
+        return [stroke([(L, B), (L, T), (R - r, T)] + c_tr + [(R, mid - r)] + corner_br(R, mid, r) + [(L, mid)]),
+                stroke([(M, mid), (R, B)])]
+    if ch == 'X':
+        return [stroke([(L, T), (R, B)]), stroke([(R, T), (L, B)])]
+    if ch == '/':
+        return [stroke([(R, T), (L, B)])]
     if ch == 'O':
         return [stroke(ring(L, R, T, B, r))]
     if ch == 'P':
@@ -239,7 +252,10 @@ FACES = [Face('BIG', BIG_CAP, NUMERAL_STROKE, 'NUMERAL_STROKE', 12, BIG_GAP, big
          Face('LABEL', LABEL_CAP, LABEL_STROKE, 'LABEL_STROKE', 4, SMALL_GAP,
               small_glyphs(' ABCDEFGHILNOPSTW12346', 5, {'A': 6, 'T': 6, 'I': 4, 'W': 10, 'O': 6, '1': 4}, 2)),
          Face('UNIT', UNIT_CAP, LABEL_STROKE, 'LABEL_STROKE', 3, SMALL_GAP,
-              small_glyphs(' BCDEFHIKOQSTWZ', 4, {'I': 2, 'W': 8}, 1))]
+              small_glyphs(' BCDEFHIKOQSTWZ', 4, {'I': 2, 'W': 8}, 1)),
+         # MID stands in the numeral's place for the resonance words and N/A, so it takes the numerals' weight.
+         Face('MID', MID_CAP, NUMERAL_STROKE, 'NUMERAL_STROKE', 8, MID_GAP,
+              small_glyphs(' ADEFGILMNORSTX/', 9, {'A': 10, 'M': 11, 'T': 10, 'X': 10, 'G': 10, 'O': 10, 'I': 6, '/': 6, 'E': 8, 'F': 8, 'L': 8}, 3))]
 
 
 # ---------------------------------------------------------------- the rasteriser
@@ -363,7 +379,8 @@ def main():
         lines.append("")
     with open(os.path.join(here, "eq_glyphs.h"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines).rstrip("\n") + "\n")
-    print("wrote eq_glyphs.h: %d glyphs, %d cover bytes" % (glyph_count, len(cover)))
+    print("wrote eq_glyphs.h: %d glyphs, %d cover bytes (EQ_COVER limit 20000)" % (glyph_count, len(cover)))
+    assert len(cover) <= 20000, "EQ_COVER above 20,000 bytes"
 
 
 if __name__ == "__main__":
