@@ -1,0 +1,82 @@
+{
+  "about": "eq, step 5: a four-band EQ, one band on each knob. Blue: low shelf, high-pass 6 to 36 dB/oct or notch, 30 to 495 Hz. Ochre and grey: bell, notch, band-pass, and a low (ochre) or high (grey) shelf, 80 Hz to 12.2 kHz. Red: high shelf, low-pass 6 to 36 dB/oct or notch, 2 to 15.8 kHz. On its page (T3) a turn sets a band's frequency, shift and a turn its gain (-12 to +12 dB), a click its next Q, press and turn its kind, a hold of half a second switches the band off and on, shift and a click sets it back to its first settings. Kind, gain and Q are kept with the sound, or the master, as eq_bands. It stands on the unit's nitro.",
+  "name": "eq",
+  "version": 7,
+  "interface": 1,
+  "build": "build_eq",
+  "sources": [
+    "~/open-field-eq/eq.cpp",
+    "~/open-field-eq/eq_card.s"
+  ],
+  "works_with": [],
+  "serves": [],
+  "exports": [],
+  "pictures": [],
+  "card": {
+    "level": 10,
+    "frame": "eq_frame",
+    "pick": null,
+    "pictures": false,
+    "input": "eq_input",
+    "asks": [
+      {
+        "kind": "effect",
+        "name": "eq",
+        "rides": "nitro",
+        "mono": false,
+        "tails": false,
+        "cycles": 80000,
+        "state_bytes": 4096,
+        "state_align": 4,
+        "process": "eq_process",
+        "reset": null,
+        "shown": "eq_shown",
+        "params": [
+          {
+            "name": "blue",
+            "low": 14,
+            "high": 111,
+            "start": 56
+          },
+          {
+            "name": "ochre",
+            "low": 48,
+            "high": 222,
+            "start": 111
+          },
+          {
+            "name": "grey",
+            "low": 48,
+            "high": 222,
+            "start": 159
+          },
+          {
+            "name": "red",
+            "low": 159,
+            "high": 231,
+            "start": 207
+          }
+        ]
+      },
+      {
+        "kind": "keeps",
+        "name": "eq",
+        "changed": "eq_changed",
+        "keys": [
+          {
+            "name": "eq_bands",
+            "files": [
+              "synth",
+              "drum",
+              "master"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "marks": [],
+  "named": true,
+  "sum": true,
+  "path": null
+}

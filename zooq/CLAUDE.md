@@ -1,0 +1,36 @@
+# open-field EQ: instructions for assistants
+
+Read `CONTEXT.md` first (the engineering log), then `.planning/STATE.md`.
+
+This is an open-field pack. It is built with the tools and headers of the open-field checkout at `~/open-field`. That repository's `AGENTS.md` applies here in full. The short form:
+
+- **Never** put anything of the firmware into this repository: no firmware bytes, listings, unit logs or device pictures. Keep compiled listings and unzipped logs in the session scratchpad.
+- Everything is for OS 1.7.3 (`1.7.3+0`).
+- **Say what was tried.** Report what was built, what ran on the unit and what did not. A Mac test or a build is never proof that the unit works.
+- **Never change the unit.** the owner copies every pack and sends log zips from `~/Downloads`. Ask before any step that touches the unit.
+- Never push or publish, and never open a pull request (including a catalog listing), unless asked.
+- Never edit generated files: `eq_tables.h` comes from `gen_tables.py`, and `eq_card.s` comes from `pack_build.py card`.
+- Audio thread: no float, no 64-bit multiply, no division by a variable, 1 KiB of stack, no logging, no waiting. Frame function: return quickly, and never write a file while disk mode is open.
+- Use `python3.12 -I` for open-field's tools, run from `~/open-field`.
+
+## Build and check
+
+From `~/open-field` (the pack tool refuses to overwrite):
+
+```bash
+rm -f ~/open-field-eq/eq_card.s && python3.12 -I tools/pack_build.py card --recipe ~/open-field-eq/recipe.json --out ~/open-field-eq/eq_card.s
+```
+
+```bash
+rm -f ~/open-field-eq/out/eq.pack && python3.12 -I tools/pack_build.py build3 --recipe ~/open-field-eq/recipe.json --profile profiles/op1f-1.7.3.json --out ~/open-field-eq/out/eq.pack
+```
+
+```bash
+clang++ -std=c++14 -O2 -Wall -o /tmp/eq_tests ~/open-field-eq/tests.cpp && /tmp/eq_tests
+```
+
+```bash
+python3.12 -I tools/publish_check.py --forms-only ~/open-field-eq
+```
+
+Give a behaviour change a new `version` in `recipe.json`, and record each unit run in `CONTEXT.md`.
