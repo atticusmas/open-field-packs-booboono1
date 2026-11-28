@@ -15,13 +15,13 @@
 //   EQ_T2  -30 dB   2,122,169   medium
 //   EQ_T3  -12 dB   16,856,984  big
 // and the tick of the loop (D-10): rest, build, peak, settle at about 120 ms a frame.
-enum { EQ_T1 = 267165, EQ_T2 = 2122169, EQ_T3 = 16856984, EQ_TICK_MS = 120 };
+enum { EQ_T1 = 267165, EQ_T2 = 2122169, EQ_T3 = 16856984, EQ_TICK_MS = 120, EQ_FRAME_MS = 17, EQ_DECAY_MOST = 8, EQ_LEVEL_MOST = 1 << 28 };
 
 // What the frame function knows of a band: the level word the audio thread handed over, and the band's settings.
 struct EqReactIn { u32 word, kind, gain, off; };
 // What a band's animal is doing: its level and strength, and its phase in the loop (0 rest, 1 build, 2 peak, 3 settle).
 struct EqReact { u32 level, strength, phase; };
-struct EqReactAll { EqReact band[4]; u32 tick_at, started; };
+struct EqReactAll { EqReact band[4]; u32 tick_at, started, frame_at; };
 
 static inline u32 eq_strength(u32 level) { return level >= (u32)EQ_T3 ? 3u : level >= (u32)EQ_T2 ? 2u : level >= (u32)EQ_T1 ? 1u : 0u; }
 
@@ -42,7 +42,7 @@ static inline u32 eq_pose_of(const EqReact& r) {
 
 static inline void eq_react_clear(EqReactAll& r) {
     for (u32 b = 0; b < 4u; ++b) r.band[b].level = r.band[b].strength = r.band[b].phase = 0;
-    r.tick_at = r.started = 0;
+    r.tick_at = r.started = r.frame_at = 0;
 }
 
 // One frame: each band's level and strength from its word, and when the clock has come to the tick, every band's phase one
@@ -75,6 +75,11 @@ static const unsigned char EQ_ROSTER[4][6] = {
     { EQ_TIGER, EQ_ZEBRA, EQ_LION, EQ_BEAR, EQ_TIGER, EQ_TIGER },
     { EQ_RABBIT, EQ_HEDGEHOG, EQ_CAT, EQ_SQUIRREL, EQ_RABBIT, EQ_RABBIT },
     { EQ_BIRD, EQ_BAT, EQ_BAT, EQ_BAT, EQ_BAT, EQ_BUTTERFLY } };
+
+static const unsigned short EQ_COMP_Q8[25] = { 0 };
+static inline u32 eq_level_for(u32 word, u32 kind, u32 gain) { (void)word; (void)kind; (void)gain; return 0; }
+static inline u32 eq_pose_now(const EqReact& r, u32 kind, u32 readout) { (void)kind; (void)readout; return eq_pose_of(r); }
+static inline int eq_db_of(u32 level) { (void)level; return 0; }
 
 static inline u32 eq_animal_of(u32 band, u32 index) { return (u32)EQ_ROSTER[band & 3u][index > 5u ? 0u : index]; }
 

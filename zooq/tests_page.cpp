@@ -1533,6 +1533,316 @@ static void checks_scene() {
     check("S. scene:", on_ink == 0 && corner_total > 0, "no pixel of any pose of any animal is on a corner's ink in the widest-readout scene (%d corner pixels, %d shared)", corner_total, on_ink);
 }
 
+// ---------------------------------------------------------------- the reaction rules (V., M.) and the page's states (H., F.)
+
+// The word the audio thread hands over for one band alone on a sine of `amp` of full scale at `hz`, run by eq_block and
+// eq_meter_hand as eq_process does: the most word of the second part of 0.58 s.
+static u32 meter_word(u32 band, u32 kind, int step, u32 gain, double hz, double amp) {
+    static Eq e;
+    EqSet set[4] = { { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 } };
+    set[band].step = (u32)step; set[band].kind = kind; set[band].q = 1; set[band].gain = gain;
+    volatile u32 lv[4] = { 0, 0, 0, 0 };
+    u32 most = 0;
+    const double rate = 44100.0;
+    for (u32 blk = 0; blk < 400u; ++blk) {
+        int l[64], r[64];
+        for (u32 i = 0; i < 64u; ++i) {
+            double t = (double)(blk * 64u + i) / rate;
+            l[i] = r[i] = (int)std::lround(amp * std::sin(2.0 * M_PI * hz * t) * 2147483648.0);
+        }
+        eq_block(e, l, r, 64, set, blk == 0);
+        if (eq_meter_hand(e, lv) && blk >= 100u && lv[band] > most) most = lv[band];
+    }
+    return most;
+}
+
+static double db_of_word(u32 level) { return level ? 20.0 * std::log10((double)level / 67108864.0) : -99.0; }
+
+static void checks_levels() {
+    // V. the strength at each threshold: the higher one at the threshold itself (ANIM-04 adjacency).
+    check("V.", eq_strength((u32)EQ_T1 - 1u) == 0u && eq_strength((u32)EQ_T1) == 1u && eq_strength((u32)EQ_T2 - 1u) == 1u && eq_strength((u32)EQ_T2) == 2u &&
+                eq_strength((u32)EQ_T3 - 1u) == 2u && eq_strength((u32)EQ_T3) == 3u && eq_strength(0) == 0u && eq_strength(0xFFFFFFFFu) == 3u,
+          "the strength at EQ_T1 - 1, EQ_T1, EQ_T2 - 1, EQ_T2, EQ_T3 - 1, EQ_T3 is %u %u %u %u %u %u (want 0 1 1 2 2 3)", eq_strength((u32)EQ_T1 - 1u), eq_strength((u32)EQ_T1),
+          eq_strength((u32)EQ_T2 - 1u), eq_strength((u32)EQ_T2), eq_strength((u32)EQ_T3 - 1u), eq_strength((u32)EQ_T3));
+    // V. the cut compensation table: entry h is 256 x 10^(h/40), the ratio 10^(|g|/20) of a cut of h half dB, to within 1.
+    int worst = 0;
+    for (int h = 0; h < 25; ++h) {
+        int want = (int)std::lround(256.0 * std::pow(10.0, h / 40.0));
+        int d = (int)EQ_COMP_Q8[h] - want;
+        if (d < 0) d = -d;
+        if (d > worst) worst = d;
+    }
+    check("V.", worst <= 1 && EQ_COMP_Q8[0] == 256 && EQ_COMP_Q8[24] >= 1018 && EQ_COMP_Q8[24] <= 1020, "EQ_COMP_Q8[h] is within %d of 256 x 10^(h/40) for h 0 to 24 (limit 1), from %u to %u", worst, (unsigned)EQ_COMP_Q8[0], (unsigned)EQ_COMP_Q8[24]);
+    // V. a cut counts like a boost (D-06): ochre's bell at -12 and at +12 dB on one 494 Hz sine, at three amplitudes chosen for
+    // strengths 1, 2 and 3: the levels within 1 dB of each other, and the same strength.
+    static const double AMP[3] = { 0.004, 0.025, 0.25 };
+    bool ok = true;
+    char said[320] = "";
+    for (int i = 0; i < 3; ++i) {
+        u32 wc = meter_word(1, EQ_BELL, 111, 0, 494.0, AMP[i]), wb = meter_word(1, EQ_BELL, 111, 48, 494.0, AMP[i]);
+        u32 lc = eq_level_for(wc, EQ_BELL, 0), lb = eq_level_for(wb, EQ_BELL, 48);
+        double dc = db_of_word(lc), db = db_of_word(lb);
+        bool near = lc && lb && std::fabs(dc - db) <= 1.0;
+        bool same = eq_strength(lc) == eq_strength(lb) && eq_strength(lb) == (u32)(i + 1);
+        if (!near || !same) ok = false;
+        std::snprintf(said + std::strlen(said), sizeof said - std::strlen(said), "%s%g: cut %.1f dB, boost %.1f dB, strength %u and %u", i ? "; " : "", AMP[i], dc, db, eq_strength(lc), eq_strength(lb));
+    }
+    check("V.", ok, "ochre's bell at -12 dB and at +12 dB on a sine at 494 Hz, amplitudes (of full scale) and the levels in dB below it: %s (within 1 dB, the strengths 1, 2, 3)", said);
+    // V. linear in the sound (D-07): a doubled amplitude doubles the level.
+    u32 a = eq_level_for(meter_word(1, EQ_BELL, 111, 48, 494.0, 0.02), EQ_BELL, 48), b = eq_level_for(meter_word(1, EQ_BELL, 111, 48, 494.0, 0.04), EQ_BELL, 48);
+    double ratio = a ? (double)b / (double)a : 0.0;
+    check("V.", ratio > 1.96 && ratio < 2.04, "a doubled amplitude doubles the level: %u and %u, ratio %.4f (within 2 percent)", a, b, ratio);
+    // V. only the bell and the two shelves are compensated: nothing for a cut, the notch or the band-pass, at any gain.
+    bool plain = true;
+    static const u32 PLAIN[] = { EQ_HP6, EQ_HP12, EQ_HP24, EQ_HP36, EQ_LP6, EQ_LP12, EQ_LP24, EQ_LP36, EQ_NOTCH, EQ_BPASS };
+    for (u32 i = 0; i < sizeof PLAIN / sizeof PLAIN[0]; ++i)
+        for (u32 g = 0; g < (u32)EQ_GAINS; ++g)
+            if (eq_level_for(5000000u, PLAIN[i], g) != eq_level_for(5000000u, PLAIN[i], EQ_GAIN_ZERO) || eq_level_for(5000000u, PLAIN[i], g) != (5000000u >> 8) * 256u) plain = false;
+    bool gain_kinds = eq_level_for(5000000u, EQ_BELL, 0) > eq_level_for(5000000u, EQ_BELL, EQ_GAIN_ZERO) && eq_level_for(5000000u, EQ_LSHELF, 0) > eq_level_for(5000000u, EQ_LSHELF, 30) &&
+                      eq_level_for(5000000u, EQ_HSHELF, 0) > eq_level_for(5000000u, EQ_HSHELF, EQ_GAIN_ZERO) && eq_level_for(5000000u, EQ_BELL, 48) == eq_level_for(5000000u, EQ_BELL, EQ_GAIN_ZERO);
+    check("V.", plain && gain_kinds, "a cut, the notch and the band-pass are not compensated at any gain (%s); the bell and the shelves are, below 0 dB only (%s)", plain ? "yes" : "NO", gain_kinds ? "yes" : "NO");
+    // V. the word is held, and the level stays below 2^30 (the biggest word at the biggest compensation).
+    check("V.", eq_level_for(0xFFFFFFFFu, EQ_BELL, 0) == ((u32)EQ_LEVEL_MOST >> 8) * (u32)EQ_COMP_Q8[24] && eq_level_for(0xFFFFFFFFu, EQ_BELL, 0) < (1u << 30),
+          "the biggest word at the biggest cut is held: level %u (below 2^30 = %u)", eq_level_for(0xFFFFFFFFu, EQ_BELL, 0), 1u << 30);
+    // V. eq_db_of: 3 dB steps below full scale.
+    check("V.", eq_db_of(1u << 26) == 0 && eq_db_of(3u << 24) == -3 && eq_db_of(1u << 25) == -6 && eq_db_of(1u << 18) == -48 && eq_db_of(0) == -99 && eq_db_of(0x40000000u) == 0,
+          "eq_db_of gives %d at 2^26, %d at 3 x 2^24, %d at 2^25, %d at 2^18, %d at 0 (want 0, -3, -6, -48, -99)", eq_db_of(1u << 26), eq_db_of(3u << 24), eq_db_of(1u << 25), eq_db_of(1u << 18), eq_db_of(0));
+}
+
+// One frame for band 0 and the others given: the words, the kind of each a bell at 0 dB (not compensated).
+static void step_words(EqReactAll& r, const u32 w[4], u32 ms) {
+    EqReactIn in[4];
+    for (u32 b = 0; b < 4u; ++b) { in[b].word = w[b]; in[b].kind = EQ_BELL; in[b].gain = EQ_GAIN_ZERO; in[b].off = 0; }
+    eq_react_step(r, in, ms);
+}
+
+static void step_word(EqReactAll& r, u32 word, u32 ms) {
+    const u32 w[4] = { word, 0, 0, 0 };
+    step_words(r, w, ms);
+}
+
+static void checks_motion() {
+    // M. the fall-off: from full scale with words of 0, below -36 dB after 14 to 16 frames of 17 ms (D-11).
+    EqReactAll r;
+    eq_react_clear(r);
+    step_word(r, 1u << 26, 1000);
+    u32 n = 0, at_start = r.band[0].level;
+    double limit = 67108864.0 * std::pow(10.0, -36.0 / 20.0);
+    for (u32 k = 1; k <= 40u && n == 0; ++k) {
+        step_word(r, 0, 1000u + 17u * k);
+        if ((double)r.band[0].level < limit) n = k;
+    }
+    check("M.", at_start == (1u << 26) && n >= 14u && n <= 16u, "from the level %u (full scale) with words of 0 the level is below -36 dB (%.0f) after %u frames of 17 ms (want 14 to 16, about a quarter second)", at_start, limit, n);
+    // M. a long gap: at most EQ_DECAY_MOST falls, and one tick.
+    eq_react_clear(r);
+    step_word(r, 1u << 26, 1000);
+    u32 want = 1u << 26;
+    for (u32 i = 0; i < (u32)EQ_DECAY_MOST; ++i) want -= want >> 2;
+    step_word(r, 0, 1600);
+    check("M.", r.band[0].level == want && r.band[0].phase == 1u && r.frame_at == 1600u, "a gap of 600 ms falls %d times only: level %u (want %u), and steps one tick: phase %u (want 1)", (int)EQ_DECAY_MOST, r.band[0].level, want, r.band[0].phase);
+    // M. a steady strong level: phases 1, 2, 3, 0 on ticks of 120 ms exactly, a loop every 480 ms; none a ms early.
+    eq_react_clear(r);
+    int changes = 0;
+    bool exact = true;
+    u32 phase = 0;
+    for (u32 ms = 5000; ms <= 7000u; ++ms) {
+        step_word(r, 1u << 26, ms);
+        if (r.band[0].phase != phase) {
+            static const u32 SEQ[4] = { 1, 2, 3, 0 };
+            if (r.band[0].phase != SEQ[changes & 3] || ms != 5000u + 120u * (u32)(changes + 1)) exact = false;
+            phase = r.band[0].phase;
+            ++changes;
+        }
+    }
+    check("M.", exact && changes == 16, "a steady full-scale word from 5000 ms: %d phase changes, each on its tick (5120, 5240, ... to the ms) in the order 1, 2, 3, 0: %s", changes, exact ? "yes" : "NO");
+    // M. a loop that has begun finishes: the level falls to 0 just after the build begins; poses 2 and 3 are loop poses at strength 1, then REST for good.
+    eq_react_clear(r);
+    u32 ms = 10000;
+    for (; r.band[0].phase == 0u && ms < 12000u; ++ms) step_word(r, (u32)EQ_T1 + (u32)EQ_T1 / 5u, ms);
+    bool in_loop = true, rested = false, stayed = true;
+    u32 seen_phase2 = 0, seen_phase3 = 0;
+    for (u32 end = ms + 3000u; ms < end; ms += 5) {
+        step_word(r, 0, ms);
+        u32 pose = eq_pose_of(r.band[0]);
+        if (r.band[0].phase == 2u || r.band[0].phase == 3u) {
+            (r.band[0].phase == 2u ? seen_phase2 : seen_phase3) = 1;
+            if (r.band[0].strength != 0u || pose < (u32)EQ_POSE_LOOP || pose > (u32)EQ_POSE_LOOP + 8u) in_loop = false;
+        }
+        if (r.band[0].phase == 0u) rested = true;
+        else if (rested) stayed = false;
+    }
+    check("M.", in_loop && seen_phase2 && seen_phase3 && rested && stayed && r.band[0].phase == 0u && eq_pose_of(r.band[0]) == (u32)EQ_POSE_REST,
+          "a loop that has begun finishes with the level at 0: phases 2 and 3 (seen %u %u) are loop poses at strength 1, then the band is at REST and stays there", seen_phase2, seen_phase3);
+    // M. the clock wraps: from 0xFFFFFF00 a tick every 120 ms across 0.
+    eq_react_clear(r);
+    changes = 0;
+    exact = true;
+    phase = 0;
+    for (u32 i = 0; i <= 2000u; ++i) {
+        u32 now = 0xFFFFFF00u + i;
+        step_word(r, 1u << 26, now);
+        if (r.band[0].phase != phase) {
+            if (i != 120u * (u32)(changes + 1)) exact = false;
+            phase = r.band[0].phase;
+            ++changes;
+        }
+    }
+    check("M.", exact && changes == 16, "the clock from 0xFFFFFF00 across 0: %d ticks, each 120 ms after the last: %s", changes, exact ? "yes" : "NO");
+    // M. a band's pose depends on its own level and the shared tick only: two bands with the same words show the same poses, and
+    // stepping with the bands in the reverse order gives the same poses.
+    EqReactAll fwd, rev;
+    eq_react_clear(fwd);
+    eq_react_clear(rev);
+    bool same_poses = true, reversed = true;
+    u32 seed = 12345;
+    for (u32 ms2 = 20000; ms2 < 24000u; ms2 += 17) {
+        seed = seed * 1103515245u + 12345u;
+        u32 shaped = (seed >> 16) & 7u;                 // a level of 0, or from 2^19 to 2^26
+        u32 w[4], rw[4];
+        w[0] = w[1] = shaped ? (1u << (19u + shaped - 1u)) : 0u;
+        seed = seed * 1103515245u + 12345u;
+        w[2] = ((seed >> 16) & 3u) ? (1u << (20u + ((seed >> 20) & 3u))) : 0u;
+        seed = seed * 1103515245u + 12345u;
+        w[3] = ((seed >> 16) & 1u) ? (1u << 24) : 0u;
+        for (u32 b = 0; b < 4u; ++b) rw[b] = w[3u - b];
+        step_words(fwd, w, ms2);
+        step_words(rev, rw, ms2);
+        if (eq_pose_of(fwd.band[0]) != eq_pose_of(fwd.band[1])) same_poses = false;
+        for (u32 b = 0; b < 4u; ++b) if (eq_pose_of(fwd.band[b]) != eq_pose_of(rev.band[3u - b])) reversed = false;
+    }
+    check("M.", same_poses && reversed, "two bands given the same words show the same poses (%s); the bands given in the reverse order show the same poses (%s), 235 frames", same_poses ? "yes" : "NO", reversed ? "yes" : "NO");
+    // M. a frame at the same ms as the last one decays nothing and steps no tick.
+    eq_react_clear(r);
+    step_word(r, 1u << 26, 30000);
+    step_word(r, 1u << 26, 30120);                       // the tick: phase 1
+    u32 level_before = r.band[0].level, phase_before = r.band[0].phase, tick_before = r.tick_at, at_before = r.frame_at;
+    step_word(r, 0, 30120);
+    check("M.", r.band[0].level == level_before && r.band[0].phase == phase_before && phase_before == 1u && r.tick_at == tick_before && r.frame_at == at_before,
+          "a frame at the same ms (30120) changes nothing: level %u (was %u), phase %u, tick_at %u", r.band[0].level, level_before, r.band[0].phase, r.tick_at);
+    // M. a band whose word is 0 since the page came up has strength 0 and the rest pose, for a second.
+    eq_react_clear(r);
+    bool quiet = true;
+    for (u32 ms3 = 40000; ms3 < 41000u; ms3 += 17) {
+        step_word(r, 0, ms3);
+        if (r.band[0].strength != 0u || r.band[0].level != 0u || eq_pose_of(r.band[0]) != (u32)EQ_POSE_REST) quiet = false;
+    }
+    check("M.", quiet, "a band whose word is 0 since the page came up has strength 0 and the rest pose, for 59 frames: %s", quiet ? "yes" : "NO");
+}
+
+// The masks in the middle of the page (x 124 to 367, above the ground line) by the band's stretch of it: blue x < 205, ochre 205 to
+// 261, grey 262 to 309, red from 310.
+static int middle_masks(u32 band) {
+    static const int LEFT[5] = { 124, 205, 262, 310, 368 };
+    int n = 0;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        if (!c.is_box && c.x >= LEFT[band] && c.x < LEFT[band + 1] && c.y + c.h <= (int)EQ_GROUND_Y + 2 && c.y < 200) ++n;
+    }
+    return n;
+}
+
+static int ground_dashes() {
+    int n = 0;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        if (c.is_box && c.y == (int)EQ_GROUND_Y && c.h == 1 && c.w == 2 && c.colour == EQ_UNIT_INK) ++n;
+    }
+    return n;
+}
+
+static void checks_states() {
+    static const u32 index[4] = { 0, 0, 0, 0 };
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    EqReactAll react;
+    eq_react_clear(react);
+    // H. all four standing: each band's stretch of the middle has masks.
+    EqPageIn page = page_at(steps, 0);
+    EqAnimalsIn anim;
+    eq_animals_fill(anim, page, index, react, 0);
+    paint_scene(page, anim);
+    int all_on[4] = { middle_masks(0), middle_masks(1), middle_masks(2), middle_masks(3) };
+    check("H.", all_on[0] > 0 && all_on[1] > 0 && all_on[2] > 0 && all_on[3] > 0 && ground_dashes() == 38,
+          "the four animals at rest paint masks in their stretches of the middle (%d %d %d %d) and the ground line is %d dashes", all_on[0], all_on[1], all_on[2], all_on[3], ground_dashes());
+    // H. blue held off: no mask of blue's animal, the other three animals and the 38 dashes painted; also when its corner shows a
+    // gain readout (D-13: whatever the corner shows).
+    for (int with_readout = 0; with_readout < 2; ++with_readout) {
+        page = page_at(steps, 0);
+        page.band[0].off = 1;
+        if (with_readout) { page.band[0].readout = EQ_READ_GAIN; page.band[0].gain = 36; }
+        eq_animals_fill(anim, page, index, react, 0);
+        paint_scene(page, anim);
+        check("H.", middle_masks(0) == 0 && middle_masks(1) > 0 && middle_masks(2) > 0 && middle_masks(3) > 0 && ground_dashes() == 38 && anim.band[0].hidden == 1u && anim.band[1].hidden == 0u,
+              "blue held off%s: %d masks of blue's animal, %d %d %d of the other three, %d dashes", with_readout ? " with a gain readout on its corner" : "", middle_masks(0), middle_masks(1), middle_masks(2), middle_masks(3), ground_dashes());
+    }
+    // H. any other band held off hides its own animal only.
+    bool each = true;
+    for (u32 b = 1; b < 4u; ++b) {
+        page = page_at(steps, 0);
+        page.band[b].off = 1;
+        eq_animals_fill(anim, page, index, react, 0);
+        paint_scene(page, anim);
+        for (u32 o = 0; o < 4u; ++o) if ((middle_masks(o) == 0) != (o == b)) each = false;
+    }
+    check("H.", each, "ochre, grey or red held off hides that band's animal and no other: %s", each ? "yes" : "NO");
+    // H. the effect switched off: no animal, SWITCHED OFF (11 masks on the bottom line) and the 38 dashes.
+    page = page_at(steps, 0);
+    page.effect_off = 1;
+    EqReactAll busy = react;
+    for (u32 b = 0; b < 4u; ++b) { busy.band[b].phase = 2; busy.band[b].strength = 3; }
+    eq_animals_fill(anim, page, index, busy, 0);
+    paint_scene(page, anim);
+    int none = middle_masks(0) + middle_masks(1) + middle_masks(2) + middle_masks(3), words = 0;
+    for (int i = 0; i < sink.count; ++i) { const Call& c = sink.calls[i]; if (!c.is_box && c.x >= 124 && c.x < 368 && c.y >= 200) ++words; }
+    check("H.", none == 0 && words == 11 && ground_dashes() == 38 && anim.effect_off == 1u,
+          "the effect switched off, the animals in their peak: %d animal masks, %d masks of SWITCHED OFF (want 11), %d dashes", none, words, ground_dashes());
+    // F. a gain readout on a band whose kind has gain: the animal stands in its BIG pose, painted, and goes back to its loop at the end of the readout.
+    EqReadout ro;
+    eq_readout_set(ro, EQ_READ_GAIN, 1000);
+    for (u32 b = 0; b < 4u; ++b) { busy.band[b].phase = 2; busy.band[b].strength = 2; }
+    bool grows = true, back = true, painted = true;
+    for (u32 b = 0; b < 4u; ++b) {
+        page = page_at(steps, 0);                       // the kinds of the first settings: a shelf, two bells, a shelf: all with gain
+        u32 id_ink = pose_of(eq_animal_of(b, 0), (u32)EQ_POSE_BIG).ink;
+        page.band[b].readout = eq_readout_live(ro, 2499);
+        eq_animals_fill(anim, page, index, busy, 2499);
+        paint_scene(page, anim);
+        if (anim.band[b].pose != (u32)EQ_POSE_BIG || id_ink == (unsigned short)EQ_SPRITE_NONE) grows = false;
+        Box want;
+        bool found = false;
+        if (sprite_box((unsigned short)id_ink, EQ_SPOT_X[b], EQ_ANIMAL_FOOT_Y[eq_animal_of(b, 0)], want))
+            for (int i = 0; i < sink.count; ++i) { const Call& c = sink.calls[i]; if (!c.is_box && c.x == want.x0 && c.y == want.y0 && c.w == want.x1 - want.x0 + 1) found = true; }
+        if (!found) painted = false;
+        page.band[b].readout = eq_readout_live(ro, 2500);   // 1500 ms after the last change: over
+        eq_animals_fill(anim, page, index, busy, 2500);
+        if (anim.band[b].pose != eq_pose_of(busy.band[b]) || anim.band[b].pose == (u32)EQ_POSE_BIG) back = false;
+    }
+    check("F.", grows && painted && back, "a gain readout live on each band's kind with gain (low shelf, bell, bell, high shelf) picks EQ_POSE_BIG and paints its ink (%s, %s); at the end of the readout (1500 ms) the loop pose again (%s)",
+          grows ? "pose" : "NO", painted ? "mask" : "NO", back ? "yes" : "NO");
+    // F. on a kind without gain the animal keeps its size: HP 12, notch, band-pass, low-pass, and a Q or type readout on a kind with gain.
+    static const u32 NO_GAIN[4] = { EQ_HP12, EQ_NOTCH, EQ_BPASS, EQ_LP24 };
+    bool keeps = true;
+    for (u32 b = 0; b < 4u; ++b) {
+        page = page_kinds(NO_GAIN, steps, 0);
+        page.band[b].readout = EQ_READ_GAIN;
+        eq_animals_fill(anim, page, index, busy, 2000);
+        if (anim.band[b].pose != eq_pose_of(busy.band[b])) keeps = false;
+    }
+    for (u32 what = EQ_READ_Q; what <= (u32)EQ_READ_TYPE; ++what) {
+        page = page_at(steps, 0);
+        for (u32 b = 0; b < 4u; ++b) page.band[b].readout = what;
+        eq_animals_fill(anim, page, index, busy, 2000);
+        for (u32 b = 0; b < 4u; ++b) if (anim.band[b].pose != eq_pose_of(busy.band[b])) keeps = false;
+    }
+    check("F.", keeps, "a gain readout on a kind without gain (HP 12, notch, band-pass, LP 24), or a Q or type readout on a kind with gain, leaves the pose as the loop has it: %s", keeps ? "yes" : "NO");
+    // F. with the effect off a gain readout shows no animal.
+    page = page_at(steps, 0);
+    page.effect_off = 1;
+    page.band[0].readout = EQ_READ_GAIN;
+    eq_animals_fill(anim, page, index, busy, 2000);
+    paint_scene(page, anim);
+    check("F.", middle_masks(0) + middle_masks(1) + middle_masks(2) + middle_masks(3) == 0, "the effect switched off with a gain readout live: no animal is painted");
+}
+
 // S. unpack: two cover bytes of 4 bits from every byte, the high half first, a level times 17.
 static void checks_unpack() {
     static const unsigned char in[4] = { 0x0F, 0xF0, 0x81, 0x00 };
@@ -1563,6 +1873,9 @@ int main(int argc, char** argv) {
     checks_bird();
     checks_big();
     checks_scene();
+    checks_levels();
+    checks_motion();
+    checks_states();
     checks_unpack();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,
