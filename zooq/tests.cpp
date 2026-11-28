@@ -245,6 +245,97 @@ static void one_band(Eq& e, int* l, int* r, int step, int kind, int q, int gain,
     eq_block(e, l, r, 64, s, fresh);
 }
 
+// ---------------------------------------------------------------- the metering (N. to R.)
+
+static const double METER_FS = (double)EQ_FULL;          // full scale inside the EQ, 2^26
+
+// The checksum of version 8's sound (eq_block's output): made by the routine below, built against the version 8 sources
+// (commit bfe1e10's eq_filter.h and eq_tables.h, kept in the session scratchpad, never in a repository).
+static const u32 EQ_V8_SUM = 0x6bd3c43cu;
+
+// Q. The checksum of the sound: FNV-1a of 32 bits over every output sample of both sides, in order, of the runs below.
+static u32 sum_run(Eq& e, const EqSet* s, u32 h) {
+    u32 keep = rng;
+    rng = 12345;
+    for (int b = 0; b < 40; ++b) {
+        int l[64], r[64];
+        for (int i = 0; i < 64; ++i) { l[i] = to_q31(0.5 * noise()); r[i] = to_q31(0.5 * noise()); }
+        eq_block(e, l, r, 64, s, b == 0);
+        for (int side = 0; side < 2; ++side)
+            for (int i = 0; i < 64; ++i) {
+                u32 v = (u32)(side ? r[i] : l[i]);
+                for (int k = 0; k < 4; ++k) { h ^= (v >> (8 * k)) & 255u; h *= 16777619u; }
+            }
+    }
+    rng = keep;
+    return h;
+}
+
+static u32 sound_sum() {
+    static Eq e;
+    const u32 gains[3] = { 0, 36, 48 };
+    u32 h = 2166136261u;
+    for (int b = 0; b < 4; ++b)                          // each band alone, each kind it offers, three gains
+        for (int k = 0; k < OFFERED[b]; ++k)
+            for (int gi = 0; gi < 3; ++gi) {
+                EqSet s[4] = { { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 } };
+                s[b].step = (u32)((LEAST[b] + MOST[b]) / 2);
+                s[b].kind = (u32)OFFERS[b][k];
+                s[b].q = 1;
+                s[b].gain = gains[gi];
+                h = sum_run(e, s, h);
+            }
+    for (int k = 0; k < 6; ++k) {                        // all four together
+        EqSet s[4];
+        for (int b = 0; b < 4; ++b) {
+            s[b].step = (u32)((LEAST[b] + MOST[b]) / 2);
+            s[b].kind = (u32)OFFERS[b][k % OFFERED[b]];
+            s[b].q = 3;
+            s[b].gain = 48;
+        }
+        h = sum_run(e, s, h);
+    }
+    return h;
+}
+
+// Runs the EQ and, beside it, the reference in doubles band by band (held at twice full scale between two bands that run,
+// as eq_block holds it). In each block the level of every band is compared with the most |out - in| of the reference over
+// the frames the metering looks at (j x 4 + the block's number & 3). Answers the worst figure by which e.peak is off the
+// reference, less 0.1 percent of the reference's level, in full-scale units; top[b] is the most of e.peak[b] over the last
+// 16 blocks and ref_top[b] the same of the reference.
+template <class Signal>
+static double meter_check(const EqSet* set, int blocks, Signal signal, double* top, double* ref_top = 0) {
+    static Eq e; eq_clear(e);
+    RefBand r[4] = {};
+    for (int i = 0; i < 4; ++i) refb_set(r[i], (int)set[i].kind, (int)set[i].step, (int)set[i].q, (int)set[i].gain);
+    double worst = 0;
+    for (int i = 0; i < 4; ++i) { top[i] = 0; if (ref_top) ref_top[i] = 0; }
+    long t = 0;
+    for (int b = 0; b < blocks; ++b) {
+        int l[64], rr[64]; double lvl[4] = { 0, 0, 0, 0 };
+        for (int i = 0; i < 64; ++i, ++t) {
+            l[i] = rr[i] = to_q31(signal(t));
+            double x = l[i] / FULL; bool ran = false;
+            for (int k = 0; k < 4; ++k) {
+                if (r[k].kind == EQ_OFF) continue;
+                if (ran) x = std::fmax(-2.0, std::fmin(2.0, x));
+                double y = refb_run(r[k], x);
+                if ((i & 3) == (b & 3)) lvl[k] = std::fmax(lvl[k], std::fabs(y - x));
+                x = y; ran = true;
+            }
+        }
+        eq_block(e, l, rr, 64, set, b == 0);
+        for (int k = 0; k < 4; ++k) {
+            double got = e.peak[k] / METER_FS;
+            worst = std::fmax(worst, std::fabs(got - lvl[k]) - 0.001 * lvl[k]);
+            if (b >= blocks - 16) { top[k] = std::fmax(top[k], got); if (ref_top) ref_top[k] = std::fmax(ref_top[k], lvl[k]); }
+        }
+    }
+    return worst;
+}
+
+static EqSet band_off() { EqSet s = { 0, EQ_OFF, 0, 24 }; return s; }
+
 int main() {
     // A. The coefficients against their exact values, over every step, slope and resonance.
     {
@@ -601,6 +692,196 @@ int main() {
         std::printf("M. bell +12 <-> 0 dB, stopping at 0 dB: largest step %.4f (the sine's own at +12 dB %.4f)\n", most, own);
         verdict("M. to 0 dB and back: largest step over the sine's own at +12 dB", most / own, 1.2, "x");
         verdict("M. at 0 dB, stopped: the sound as it came", off, 0, "LSB31");
+    }
+
+    // N. The metering against the reference. One band alone, each kind each band offers (bells and shelves at -12 and +12 dB),
+    // on a sine of a quarter of full scale at its corner (a band-pass: an octave above it): the band's level (e.peak) is the reference's most |out - in| at the
+    // frames metered, within 1e-5 of full scale plus 0.1 percent. Two neighbouring bands on one frequency, each its own change
+    // taken after the hold before it. The level follows the sound's: twice the sine, twice the level (D-07).
+    {
+        double worst = 0, fewest = 1e9; int cases = 0, small = 0;
+        for (int b = 0; b < 4; ++b)
+            for (int k = 0; k < OFFERED[b]; ++k) {
+                int kind = OFFERS[b][k];
+                bool gains = kind == EQ_BELL || kind == EQ_LSHELF || kind == EQ_HSHELF;
+                for (int gi = 0; gi < (gains ? 2 : 1); ++gi) {
+                    EqSet s[4] = { band_off(), band_off(), band_off(), band_off() };
+                    s[b].step = (u32)((LEAST[b] + MOST[b]) / 2);
+                    s[b].kind = (u32)kind; s[b].q = 1; s[b].gain = gains ? (gi ? 48u : 0u) : 24u;
+                    double w = 2 * M_PI * hz((int)s[b].step) * (kind == EQ_BPASS ? 2 : 1) / RATE, top[4], ref_top[4];   // a band-pass passes its own corner whole: an octave above
+                    worst = std::fmax(worst, meter_check(s, 160, [&](long t) { return 0.25 * std::sin(w * t); }, top, ref_top));
+                    fewest = std::fmin(fewest, ref_top[b]);
+                    ++cases; if (ref_top[b] < 1e-3) ++small;
+                }
+            }
+        std::printf("N. %d kinds and gains, one band alone; the smallest reference level %.4f of full scale\n", cases, fewest);
+        verdict("N. every kind, e.peak against the reference", worst, 1e-5, "FS");
+        verdict("N. kinds whose reference level was too small to mean much", small, 0, "kinds");
+        double w = 2 * M_PI * hz(100) / RATE;
+        for (double amp : { 0.25, 0.6 }) {                // 0.6: the first bell's +12 dB goes over twice full scale, the hold cuts it
+            EqSet s[4] = { band_off(), { 100, EQ_BELL, 1, 48 }, { 100, EQ_BELL, 1, 48 }, band_off() };
+            double top[4], ref_top[4];
+            double d = meter_check(s, 160, [&](long t) { return amp * std::sin(w * t); }, top, ref_top);
+            std::printf("N. two bells +12 dB on step 100, a sine of %.2f: levels %.4f and %.4f of full scale (reference %.4f and %.4f)\n",
+                        amp, top[1], top[2], ref_top[1], ref_top[2]);
+            verdict(amp < 0.5 ? "N. neighbours on one frequency, each its own change" : "N. neighbours, the first held at twice full scale", d, 1e-5, "FS");
+            verdict("N. neighbours: both bands have a change to read", std::fmin(top[1], top[2]) > 0.01 ? 0 : 1, 0, "bad");
+        }
+        EqSet s[4] = { band_off(), { 100, EQ_BELL, 1, 48 }, band_off(), band_off() };
+        double lo[4], hi[4];
+        meter_check(s, 200, [&](long t) { return 0.25 * std::sin(w * t); }, lo);
+        meter_check(s, 200, [&](long t) { return 0.5 * std::sin(w * t); }, hi);
+        std::printf("N. +12 dB bell, a sine of 0.25 and of 0.5: levels %.4f and %.4f\n", lo[1], hi[1]);
+        verdict("N. twice the sound reads twice the level (no compensation)", std::fabs(hi[1] / lo[1] / 2 - 1), 0.01, "rel");
+    }
+
+    // O. What reads 0: an idle bell and shelf (0 dB), a band switched off, a silent block through a +12 dB bell (fresh, and
+    // after sound and a long silence), all four bands off, a block of 32 frames. eq_meter_hand with no destination writes nothing.
+    {
+        static Eq e; int bad = 0;
+        int l[64], r[64]; double w = 2 * M_PI * 220 / RATE;
+        auto fill = [&](long t0) { for (int i = 0; i < 64; ++i) l[i] = r[i] = to_q31(0.25 * std::sin(w * (t0 + i))); };
+        auto junk = [&]() { for (int i = 0; i < 4; ++i) e.peak[i] = 12345u; e.meter_cycles = 777u; };
+        {   // idle shelf, idle bell, a bell that runs, a band off: the running one reads, the others 0
+            EqSet s[4] = { { 62, EQ_LSHELF, 1, 24 }, { 100, EQ_BELL, 1, 24 }, { 100, EQ_BELL, 1, 48 }, band_off() };
+            eq_clear(e);
+            for (int b = 0; b < 40; ++b) { fill(64L * b); eq_block(e, l, r, 64, s, b == 0); }
+            std::printf("O. idle shelf %u, idle bell %u, bell +12 dB %u, band off %u\n", e.peak[0], e.peak[1], e.peak[2], e.peak[3]);
+            if (e.peak[0] || e.peak[1] || e.peak[3] || e.peak[2] == 0 || e.meter_cycles) ++bad;
+        }
+        {   // a silent block through a +12 dB bell, on a fresh start
+            EqSet s[4] = { band_off(), band_off(), { 100, EQ_BELL, 1, 48 }, band_off() };
+            eq_clear(e); junk();
+            for (int i = 0; i < 64; ++i) l[i] = r[i] = 0;
+            eq_block(e, l, r, 64, s, 1);
+            if (e.peak[0] | e.peak[1] | e.peak[2] | e.peak[3]) ++bad;
+        }
+        {   // sound, then two seconds of silence: the states settle and the last block reads 0
+            EqSet s[4] = { band_off(), band_off(), { 100, EQ_BELL, 1, 48 }, band_off() };
+            eq_clear(e);
+            for (int b = 0; b < 100; ++b) { fill(64L * b); eq_block(e, l, r, 64, s, b == 0); }
+            u32 loud = e.peak[2];
+            for (int b = 0; b < 700; ++b) { for (int i = 0; i < 64; ++i) l[i] = r[i] = 0; eq_block(e, l, r, 64, s, 0); }
+            std::printf("O. a bell +12 dB: level %u in the sound, %u after two seconds of silence\n", loud, e.peak[2]);
+            if (loud == 0 || e.peak[2]) ++bad;
+        }
+        {   // all four off: the early return reads 0 and its cycles 0
+            EqSet s[4] = { band_off(), band_off(), band_off(), band_off() };
+            eq_clear(e); junk(); fill(0);
+            eq_block(e, l, r, 64, s, 1);
+            if (e.peak[0] | e.peak[1] | e.peak[2] | e.peak[3] | e.meter_cycles) ++bad;
+        }
+        {   // a block of 32 frames: not metered, and the rotation stays where it was
+            EqSet s[4] = { band_off(), { 100, EQ_BELL, 1, 48 }, band_off(), band_off() };
+            eq_clear(e); fill(0);
+            eq_block(e, l, r, 64, s, 1);
+            u32 at = e.meter_at; junk(); fill(64);
+            eq_block(e, l, r, 32, s, 0);
+            if (e.peak[0] | e.peak[1] | e.peak[2] | e.peak[3] | e.meter_cycles || e.meter_at != at) ++bad;
+        }
+        {   // no destination: nothing is written, the window still turns over
+            eq_clear(e); volatile u32 sentinel[4] = { 0xdeadbeefu, 0xdeadbeefu, 0xdeadbeefu, 0xdeadbeefu };
+            u32 published = 0;
+            for (int b = 0; b < 16; ++b) { junk(); published = eq_meter_hand(e, 0); }
+            for (int i = 0; i < 4; ++i) if (sentinel[i] != 0xdeadbeefu || e.window[i]) ++bad;
+            if (published != 1 || e.window_n) ++bad;
+        }
+        verdict("O. what is not metered, or is empty, reads 0", bad, 0, "cases");
+    }
+
+    // P. Tones the metering sees at a quarter and an eighth of the rate (the start rotating over the four phases), and four
+    // +12 dB bands on full-scale noise (no wrap).
+    {
+        double w4 = 2 * M_PI * 11025.0 / RATE, w8 = 2 * M_PI * 5512.5 / RATE;
+        for (int which = 0; which < 2; ++which) {
+            static Eq e; eq_clear(e);
+            EqSet s[4] = { band_off(), band_off(), { (u32)(which ? 195 : 219), EQ_BELL, 1, 48 }, band_off() };
+            RefBand ref[4] = {};
+            for (int i = 0; i < 4; ++i) refb_set(ref[i], (int)s[i].kind, (int)s[i].step, (int)s[i].q, (int)s[i].gain);
+            volatile u32 out[4] = { 0, 0, 0, 0 };
+            double w = which ? w8 : w4, full_rate = 0; long t = 0; int l[64], r[64];
+            for (int b = 0; b < 400; ++b) {
+                for (int i = 0; i < 64; ++i, ++t) {
+                    l[i] = r[i] = to_q31(0.25 * std::sin(w * t));
+                    double x = l[i] / FULL, y = refb_run(ref[2], x);
+                    if (b >= 384) full_rate = std::fmax(full_rate, std::fabs(y - x));
+                }
+                eq_block(e, l, r, 64, s, b == 0);
+                eq_meter_hand(e, out);
+            }
+            double got = out[2] / METER_FS;
+            std::printf("P. %s Hz through a bell +12 dB at step %d: window %.4f of full scale, the full-rate peak %.4f\n",
+                        which ? "5512.5" : "11025", (int)s[2].step, got, full_rate);
+            verdict(which ? "P. fs/8: the share of the full-rate peak the window missed" : "P. fs/4: the share of the full-rate peak the window missed",
+                    1 - got / full_rate, 0.5, "of it");
+        }
+        rng = 4242;
+        EqSet s[4] = { { 62, EQ_LSHELF, 1, 48 }, { 135, EQ_BELL, 1, 48 }, { 150, EQ_BELL, 1, 48 }, { 195, EQ_HSHELF, 1, 48 } };
+        double top[4], ref_top[4];
+        double d = meter_check(s, 300, [&](long) { return noise(); }, top, ref_top);
+        std::printf("P. four bands +12 dB on full-scale noise: levels of full scale %.3f %.3f %.3f %.3f (reference %.3f %.3f %.3f %.3f)\n",
+                    top[0], top[1], top[2], top[3], ref_top[0], ref_top[1], ref_top[2], ref_top[3]);
+        verdict("P. four bands +12 dB on noise: e.peak against the reference", d, 1e-5, "FS");
+    }
+
+    // Q. The sound is what version 8's was, and the state fits the 4096 bytes the recipe asks.
+    {
+        verdict("Q. sizeof(Eq), bytes (at most 4096)", (double)sizeof(Eq), 4096, "bytes");
+        u32 sum = sound_sum();
+        char what[160];
+        std::snprintf(what, sizeof what, "Q. sizeof(Eq) %zu; output checksum %08x, version 8's %08x", sizeof(Eq), sum, EQ_V8_SUM);
+        verdict(what, sum != EQ_V8_SUM, 0, "differ");
+    }
+
+    // R. The window: the most of 16 blocks, whatever their order, published on the 16th and cleared after; each Eq its own.
+    {
+        static Eq a, b2; int bad = 0;
+        const u32 NONE = 0xdeadbeefu;
+        u32 pk[16][4], most[4] = { 0, 0, 0, 0 };
+        for (int t = 0; t < 16; ++t)
+            for (int i = 0; i < 4; ++i) { pk[t][i] = (u32)(((t * 7 + i * 5) % 16) + 1) * 1000u + (u32)i; if (pk[t][i] > most[i]) most[i] = pk[t][i]; }
+        for (int order = 0; order < 2; ++order) {
+            eq_clear(a); volatile u32 out[4] = { NONE, NONE, NONE, NONE };
+            for (int n = 0; n < 16; ++n) {
+                int t = order ? 15 - n : n;
+                for (int i = 0; i < 4; ++i) a.peak[i] = pk[t][i];
+                u32 got = eq_meter_hand(a, out);
+                if (n < 15 && (got != 0 || out[0] != NONE || out[3] != NONE)) ++bad;
+                if (n == 15 && got != 1) ++bad;
+            }
+            for (int i = 0; i < 4; ++i) if (out[i] != most[i]) ++bad;
+            for (int n = 0; n < 16; ++n) {                // a new window: smaller figures only, none of the old window's
+                for (int i = 0; i < 4; ++i) a.peak[i] = n == 5 ? 40u + (u32)i : 3u;
+                eq_meter_hand(a, out);
+            }
+            for (int i = 0; i < 4; ++i) if (out[i] != 40u + (u32)i) ++bad;
+        }
+        {   // two places, interleaved: B starts after 5 of A's blocks and publishes at its own 16th
+            eq_clear(a); eq_clear(b2);
+            volatile u32 oa[4] = { NONE, NONE, NONE, NONE }, ob[4] = { NONE, NONE, NONE, NONE };
+            for (int s = 0; s < 21; ++s) {
+                for (int i = 0; i < 4; ++i) a.peak[i] = 100u + (u32)s;
+                u32 ga = s < 16 ? eq_meter_hand(a, oa) : 0;
+                if ((s == 15) != (ga == 1)) ++bad;
+                if (s >= 5) {
+                    for (int i = 0; i < 4; ++i) b2.peak[i] = 5000u + (u32)s;
+                    u32 gb = eq_meter_hand(b2, ob);
+                    if ((s == 20) != (gb == 1)) ++bad;
+                    if (s < 20 && ob[0] != NONE) ++bad;
+                }
+                if (s == 15 && (oa[0] != 115u || ob[0] != NONE)) ++bad;
+            }
+            if (ob[0] != 5020u || ob[3] != 5020u || oa[0] != 115u) ++bad;
+        }
+        {   // eq_clear empties a window
+            eq_clear(a); volatile u32 out[4] = { NONE, NONE, NONE, NONE };
+            for (int n = 0; n < 9; ++n) { for (int i = 0; i < 4; ++i) a.peak[i] = 9000u; eq_meter_hand(a, out); }
+            eq_clear(a);
+            if (a.window_n) ++bad;
+            for (int n = 0; n < 16; ++n) { for (int i = 0; i < 4; ++i) a.peak[i] = 0; eq_meter_hand(a, out); }
+            for (int i = 0; i < 4; ++i) if (out[i] != 0) ++bad;
+        }
+        verdict("R. the window: the most of 16, any order, own count a place", bad, 0, "faults");
     }
 
     std::printf("%d failure(s)\n", failures);
