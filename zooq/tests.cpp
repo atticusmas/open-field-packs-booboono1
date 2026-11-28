@@ -298,6 +298,148 @@ static u32 sound_sum() {
     return h;
 }
 
+// ---------------------------------------------------------------- the fades against version 9 (S. and T.)
+
+// Everything between the two g10 marks is built twice with the same text: here, against the sources of this checkout, and in
+// the session scratchpad (g10-v9), against the version 9 sources (commit 1f73737's eq_filter.h and eq_tables.h, with one line
+// added that counts the sections worked out), where it made the figures EQ_V9_... below. Neither copy is ever in a repository.
+
+// g10 shared begin
+static u32 fade_fnv(u32 h, u32 v) {
+    for (int k = 0; k < 4; ++k) { h ^= (v >> (8 * k)) & 255u; h *= 16777619u; }
+    return h;
+}
+
+// Part 1's setting at block b: blue (step 56) HP24 at 0 to 49, HP36 at 50, HP24 at 58 (inside its own fade), HP36 at 66, HP24
+// at 140 and HP36 at 220; ochre and grey bells at +12 dB; red LP36. With `fades` false blue stays HP24. With `moving` every
+// step moves by one a block, to and fro like a triangle: blue 40 to 80, ochre 90 to 130, grey 140 to 180, red 180 to 220.
+static void part1_set(int b, bool fades, bool moving, EqSet* set) {
+    static const int STEPS[4] = { 56, 111, 159, 207 }, LO[4] = { 40, 90, 140, 180 };
+    for (int i = 0; i < 4; ++i) {
+        int p = b % 80;
+        set[i].step = (u32)(moving ? LO[i] + (p <= 40 ? p : 80 - p) : STEPS[i]);
+    }
+    bool hp36 = b >= 220 || (b >= 66 && b < 140) || (b >= 50 && b < 58);
+    set[0].kind = fades && hp36 ? EQ_HP36 : EQ_HP24; set[0].q = 3; set[0].gain = 24;
+    set[1].kind = EQ_BELL; set[1].q = 1; set[1].gain = 48;
+    set[2].kind = EQ_BELL; set[2].q = 1; set[2].gain = 48;
+    set[3].kind = EQ_LP36; set[3].q = 3; set[3].gain = 24;
+}
+
+struct FadeSum {
+    u32 sound, levels;                                   // FNV-1a over the output of both sides, and over e.peak after each block
+    u32 flips[5];                                        // part 1: the sections worked out in blocks 50, 58, 66, 140 and 220
+    u32 quiet;                                           // part 1: the sections worked out in its other blocks after block 0
+    u32 over;                                            // parts 2 to 4: fade-start blocks that worked out more than the bound
+    u32 starts;                                          // parts 2 to 4: the fade-start blocks seen
+};
+
+// One part: its blocks on noise (rng 12345), left then right a frame, a fresh EQ at its first block. sets(b, set) gives
+// block b's four settings. Hashes the output and the levels into r; part 1 keeps its sections worked out, parts 2 to 4 check
+// each fade-start block against the bound: the new kind's sections, plus the old kind's when the band was idle the block before.
+template <class Sets>
+static void fade_part(FadeSum& r, int part, int blocks, Sets sets) {
+    static Eq e;
+    u32 keep = rng;
+    rng = 12345;
+    for (int b = 0; b < blocks; ++b) {
+        EqSet set[4];
+        sets(b, set);
+        int l[64], rr[64];
+        for (int i = 0; i < 64; ++i) { l[i] = to_q31(0.5 * noise()); rr[i] = to_q31(0.5 * noise()); }
+        u32 idle[4];
+        for (int i = 0; i < 4; ++i) idle[i] = e.band[i].idle;    // the block before's: this block's loop has not set it
+        u32 before = eq_worked;
+        eq_block(e, l, rr, 64, set, b == 0);
+        u32 worked = eq_worked - before;
+        for (int side = 0; side < 2; ++side)
+            for (int i = 0; i < 64; ++i) r.sound = fade_fnv(r.sound, (u32)(side ? rr[i] : l[i]));
+        for (int i = 0; i < 4; ++i) r.levels = fade_fnv(r.levels, e.peak[i]);
+        if (part == 1) {
+            static const int AT[5] = { 50, 58, 66, 140, 220 };
+            bool flip = false;
+            for (int k = 0; k < 5; ++k) if (b == AT[k]) { r.flips[k] = worked; flip = true; }
+            if (!flip && b != 0) r.quiet += worked;
+        } else {
+            for (int i = 0; i < 4; ++i)
+                if (e.band[i].fade == 1u) {                      // this block started this band's fade
+                    ++r.starts;
+                    if (worked > eq_sections_of(e.band[i].c) + (idle[i] ? eq_sections_of(e.band[i].o) : 0u)) ++r.over;
+                }
+        }
+    }
+    rng = keep;
+}
+
+// Parts 2 and 3 (480 blocks): every band at Q 1 and `gain`, each at its first kind; at block 24 m, for m 1 to 19, band
+// (m - 1) mod 4 steps to its next kind in OFFERS order. Part 4: the first kinds, then all four to their third at block 20.
+struct StepKinds {
+    int idx[4]; u32 gain;
+    StepKinds(u32 g) : gain(g) { for (int i = 0; i < 4; ++i) idx[i] = 0; }
+    void operator()(int b, EqSet* set) {
+        if (b > 0 && b % 24 == 0 && b / 24 <= 19) { int i = (b / 24 - 1) % 4; idx[i] = (idx[i] + 1) % OFFERED[i]; }
+        static const int STEPS[4] = { 56, 111, 159, 207 };
+        for (int i = 0; i < 4; ++i) { set[i].step = (u32)STEPS[i]; set[i].kind = (u32)OFFERS[i][idx[i]]; set[i].q = 1; set[i].gain = gain; }
+    }
+};
+
+static FadeSum fade_sum() {
+    FadeSum r = {};
+    r.sound = r.levels = 2166136261u;
+    fade_part(r, 1, 300, [](int b, EqSet* set) { part1_set(b, true, false, set); });
+    { StepKinds s(24); fade_part(r, 2, 480, s); }
+    { StepKinds s(48); fade_part(r, 3, 480, s); }
+    fade_part(r, 4, 100, [](int b, EqSet* set) {
+        static const int STEPS[4] = { 56, 111, 159, 207 };
+        for (int i = 0; i < 4; ++i) { set[i].step = (u32)STEPS[i]; set[i].kind = (u32)OFFERS[i][b >= 20 ? 2 : 0]; set[i].q = 1; set[i].gain = 48; }
+    });
+    return r;
+}
+
+// Part 1's setting with every step moving, 300 blocks. On noise (left then right a frame, rng 12345): *sum is the FNV-1a of 32
+// bits over every output sample of both sides in order, and raw (when not 0) gets those samples block by block as 32-bit
+// words, 64 left and then 64 right. On a sine of 0.3 of full scale at 220 Hz, the same on both sides: *step is the largest
+// frame-to-frame step of the left side after block 20, as a fraction of full scale. Either way *most is the most sections
+// worked out in one block. fades false keeps blue at HP24 throughout (the corners move, no kind changes).
+static void glide_run(bool fades, bool sine, FILE* raw, u32* sum, double* step, u32* most) {
+    static Eq e;
+    u32 keep = rng, h = 2166136261u, worst = 0;
+    rng = 12345;
+    double w = 2 * M_PI * 220 / RATE, big = 0, last = 0;
+    long t = 0;
+    for (int b = 0; b < 300; ++b) {
+        EqSet set[4];
+        part1_set(b, fades, true, set);
+        int l[64], rr[64];
+        for (int i = 0; i < 64; ++i, ++t) {
+            if (sine) l[i] = rr[i] = to_q31(0.3 * std::sin(w * t));
+            else { l[i] = to_q31(0.5 * noise()); rr[i] = to_q31(0.5 * noise()); }
+        }
+        u32 before = eq_worked;
+        eq_block(e, l, rr, 64, set, b == 0);
+        if (eq_worked - before > worst) worst = eq_worked - before;
+        for (int side = 0; side < 2; ++side)
+            for (int i = 0; i < 64; ++i) h = fade_fnv(h, (u32)(side ? rr[i] : l[i]));
+        if (raw) { fwrite(l, 4, 64, raw); fwrite(rr, 4, 64, raw); }
+        for (int i = 0; i < 64; ++i) {
+            double y = l[i] / FULL;
+            if (b > 20) big = std::fmax(big, std::fabs(y - last));
+            last = y;
+        }
+    }
+    rng = keep;
+    *sum = h; *step = big; *most = worst;
+}
+// g10 shared end
+
+// Version 9's figures, made by the routines above (fade_sum, and glide_run without fades) built against commit 1f73737's
+// eq_filter.h and eq_tables.h in the session scratchpad (g10-v9, with one line added that counts the sections worked out;
+// never in a repository): the checksums of its output and of its levels over the four parts, and of the sound with the
+// corners moving and blue's kind never changing.
+static const u32 EQ_V9_FADE_SUM = 0xd7f52b74u;
+static const u32 EQ_V9_FADE_LEVELS = 0x63f8ec29u;
+static const u32 EQ_V9_NOFADE_SUM = 0x28c073b4u;
+
 // Runs the EQ and, beside it, the reference in doubles band by band (held at twice full scale between two bands that run,
 // as eq_block holds it). In each block the level of every band is compared with the most |out - in| of the reference over
 // the frames the metering looks at (j x 4 + the block's number & 3). Answers the worst figure by which e.peak is off the
@@ -882,6 +1024,31 @@ int main() {
             for (int i = 0; i < 4; ++i) if (out[i] != 0) ++bad;
         }
         verdict("R. the window: the most of 16, any order, own count a place", bad, 0, "faults");
+    }
+
+    // S. The fades, against version 9: with the knobs still, the sound and the levels of every fade are bit for bit version 9's,
+    // and a fade start works out only what does not match: the filters trade places (eq_trade), so a kind that played the
+    // block before is not worked out again. With the knobs moving and no fade, the sound is version 9's too.
+    {
+        FadeSum r = fade_sum();
+        char what[160];
+        std::snprintf(what, sizeof what, "S. fades, knobs still: output checksum %08x, version 9's %08x", r.sound, EQ_V9_FADE_SUM);
+        verdict(what, r.sound != EQ_V9_FADE_SUM, 0, "differ");
+        std::snprintf(what, sizeof what, "S. fades, knobs still: levels checksum %08x, version 9's %08x", r.levels, EQ_V9_FADE_LEVELS);
+        verdict(what, r.levels != EQ_V9_FADE_LEVELS, 0, "differ");
+        static const u32 FLIPS[5] = { 3, 0, 0, 0, 0 };
+        u32 bad = 0;
+        for (int k = 0; k < 5; ++k) bad += r.flips[k] != FLIPS[k];
+        std::snprintf(what, sizeof what, "S. sections worked out at blue's flips %u %u %u %u %u (version 9: 5 each)",
+                      r.flips[0], r.flips[1], r.flips[2], r.flips[3], r.flips[4]);
+        verdict(what, bad, 0, "faults");
+        verdict("S. sections worked out in part 1's other blocks after block 0", r.quiet, 0, "sections");
+        std::snprintf(what, sizeof what, "S. parts 2 to 4: %u fade starts, each within its new kind's sections plus an idle band's old", r.starts);
+        verdict(what, r.over + (r.starts != 42u), 0, "faults");
+        u32 sum, most; double step;
+        glide_run(false, false, 0, &sum, &step, &most);
+        std::snprintf(what, sizeof what, "S. knobs moving, no fade: output checksum %08x, version 9's %08x", sum, EQ_V9_NOFADE_SUM);
+        verdict(what, sum != EQ_V9_NOFADE_SUM, 0, "differ");
     }
 
     std::printf("%d failure(s)\n", failures);

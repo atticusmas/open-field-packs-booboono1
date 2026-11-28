@@ -414,6 +414,11 @@ static inline void eq_filt_run(int* x, u32 n, u32 side, const EqFilt& f, EqCutSt
 // kind changes while another fades keeps its old kind until that fade is over, then fades in its turn. So at most one
 // band runs twice. A change during the band's own fade starts a new fade from where the sound is then.
 //
+// At a fade start the band's two filters trade places (eq_trade), each with the key it was worked out for: the filter that
+// played the block before becomes the old kind's, ready as it is, and the one that is now the new kind's is found ready
+// too when that kind played a moment ago. So a flip to a kind and back works out no coefficients, where it had worked out
+// both of the band's filters again at every flip.
+//
 // The corner, the Q and the gain glide: each block they move an eighth of the way to where they are set (at least a
 // 256th of a step), so a jump of a knob or of an LFO comes out as a sweep of some 12 ms, not a step. The gain moves
 // at most a quarter of its step a block besides (EQ_GAIN_GLIDE_MOST, 0.125 dB): an eighth of a jump of 24 dB would be
@@ -464,14 +469,41 @@ static inline u32 eq_glide(u32 at, u32 to, int most) {
     return (u32)((int)at + m);
 }
 
+// The sections a filter runs: the pole and a section with its mix count 1 each, and an off filter 0.
+static inline u32 eq_sections_of(const EqFilt& f) { return f.kind == EQ_OFF ? 0u : f.sections ? f.sections : 1u; }
+
+#ifndef __bfin__
+static u32 eq_worked;                                    // on a computer only: the sections worked out so far, for the tests
+#endif
+
 // A filter worked out again only when what it stands on moved: a still knob costs nothing a block.
 static inline void eq_filt_cached(EqFilt& f, u32* at, u32 kind, u32 pos, u32 rpos, u32 gpos) {
     if (at[0] == kind && at[1] == pos && at[2] == rpos && at[3] == gpos) return;
     f = eq_filt_at(kind, pos, rpos, gpos);
+#ifndef __bfin__
+    eq_worked += eq_sections_of(f);
+#endif
     at[0] = kind;
     at[1] = pos;
     at[2] = rpos;
     at[3] = gpos;
+}
+
+// The band's two filters change places, each with its key: at a fade start the kind that played becomes the old kind. They
+// go word by word through one u32, never as a whole: an EqFilt temporary would put 200 bytes on eq_process's frame. An
+// EqFilt holds only int and u32 members, which may alias each other.
+static_assert(sizeof(EqFilt) % 4 == 0, "an EqFilt is a whole number of words");
+static inline void eq_swap_words(u32* a, u32* b, u32 n) {
+    for (u32 i = 0; i < n; ++i) {
+        u32 t = a[i];
+        a[i] = b[i];
+        b[i] = t;
+    }
+}
+
+static inline void eq_trade(EqBand& b) {
+    eq_swap_words(reinterpret_cast<u32*>(&b.c), reinterpret_cast<u32*>(&b.o), (u32)(sizeof(EqFilt) / 4));
+    eq_swap_words(b.c_at, b.o_at, 4);
 }
 
 static inline void eq_hold(int* x, u32 n) {
@@ -579,6 +611,7 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
             EqBand& b = e.band[i];
             if (set[i].kind == b.type || (e.fader != (u32)EQ_BANDS && e.fader != i)) continue;
             b.old = b.now;                               // a new fade, from the kind that plays now
+            eq_trade(b);                                 // and its filter, ready, becomes the old kind's
             b.old_type = b.type;
             eq_cut_clear(b.now);
             b.type = set[i].kind;
