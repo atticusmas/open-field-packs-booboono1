@@ -185,21 +185,6 @@ static double ref_chain(RefBand* r, double x) {
     return std::fmax(-1.0, std::fmin(1.0, x));
 }
 
-static int sections_of(const EqFilt& f) { return f.kind == EQ_OFF ? 0 : f.sections ? (int)f.sections : 1; }
-
-// The sections the EQ ran in its last block, a fading band's old kind counted too.
-static int sections_run(const Eq& e) {
-    int n = 0;
-    for (int i = 0; i < 4; ++i) {
-        const EqBand& b = e.band[i];
-        bool fading = b.fade < (u32)EQ_FADE_BLOCKS;
-        if (b.idle || (b.type == EQ_OFF && !fading)) continue;
-        n += sections_of(b.c);
-        if (fading) n += sections_of(b.o);
-    }
-    return n;
-}
-
 // The kinds each band offers, in the order press and turn steps through them, and its range of steps.
 static const int OFFERS[4][6] = { { EQ_LSHELF, EQ_HP6, EQ_HP12, EQ_HP24, EQ_HP36, EQ_NOTCH }, { EQ_BELL, EQ_NOTCH, EQ_BPASS, EQ_LSHELF, -1, -1 },
                                   { EQ_BELL, EQ_NOTCH, EQ_BPASS, EQ_HSHELF, -1, -1 }, { EQ_HSHELF, EQ_LP6, EQ_LP12, EQ_LP24, EQ_LP36, EQ_NOTCH } };
@@ -221,7 +206,7 @@ static Outcome run_eq(const EqSet* set, int blocks, Signal signal, int* most_sec
             if (b >= blocks / 4) o.in_rms += (l[i] / FULL) * (l[i] / FULL);
         }
         eq_block(e, l, rr, 64, set, b == 0);
-        if (most_sections) *most_sections = std::max(*most_sections, sections_run(e));
+        if (most_sections) *most_sections = std::max(*most_sections, (int)e.ran);
         for (int i = 0; i < 64; ++i) {
             double y = l[i] / FULL, d = std::fabs(y - ref[i]);
             if (rr[i] != l[i]) ++o.wraps;                // the two sides must agree
@@ -765,7 +750,7 @@ int main() {
             int fading = 0; bool all = true;
             for (int i = 0; i < 4; ++i) { fading += e.band[i].fade < (u32)EQ_FADE_BLOCKS; all = all && e.band[i].type == set[i].kind; }
             fading_most = std::max(fading_most, fading);
-            most_sections = std::max(most_sections, sections_run(e));
+            most_sections = std::max(most_sections, (int)e.ran);
             if (blk >= 100 && blk < 200 && all && fading == 0 && done_at < 0) done_at = blk - 100;
             for (int i = 0; i < 64; ++i) {
                 double y = l[i] / FULL;
@@ -1063,6 +1048,61 @@ int main() {
         glide_run(true, false, 0, &sum, &step, &most);
         std::snprintf(what, sizeof what, "T. glide_run noise, fades (knobs moving): checksum %08x, version 9's %08x", sum, EQ_V9_GLIDE_SUM);
         verdict(what, sum != EQ_V9_GLIDE_SUM, 0, "differ");
+    }
+
+    // U. The sections a block filtered (Eq.ran), counted in eq_block before a fade's count moves on, so a fade's last block counts
+    // both kinds. Part 1 of S.: blue's fades from block 66 and from block 140 run every block of their 16 with 10 sections (blue's
+    // two kinds, the two bells, red's LP36), the block after with the new kind's alone (HP24 at 82 gives 8, HP36 at 156 gives 7);
+    // version 9's count, taken after the block, read 8 in the last one. Every band idle at 0 dB, or off, filters none.
+    {
+        static Eq e;
+        u32 keep = rng;
+        rng = 12345;
+        u32 bad = 0, ran[300];
+        eq_clear(e);
+        for (int b = 0; b < 300; ++b) {
+            EqSet set[4];
+            part1_set(b, true, false, set);
+            int l[64], rr[64];
+            for (int i = 0; i < 64; ++i) { l[i] = to_q31(0.5 * noise()); rr[i] = to_q31(0.5 * noise()); }
+            eq_block(e, l, rr, 64, set, b == 0);
+            ran[b] = e.ran;
+        }
+        for (int b = 66; b <= 81; ++b) bad += ran[b] != 10u;
+        for (int b = 140; b <= 155; ++b) bad += ran[b] != 10u;
+        bad += ran[82] != 8u;
+        bad += ran[156] != 7u;
+        char what[200];
+        std::snprintf(what, sizeof what, "U. fades: blocks 66 to 81 and 140 to 155 filter 10 sections each (last blocks %u, %u); 82 gives %u, 156 gives %u",
+                      ran[81], ran[155], ran[82], ran[156]);
+        verdict(what, bad, 0, "faults");
+
+        u32 idle_bad = 0, idle_most = 0;
+        StepKinds s(24);
+        eq_clear(e);
+        for (int b = 0; b < 24; ++b) {
+            EqSet set[4];
+            s(b, set);
+            int l[64], rr[64];
+            for (int i = 0; i < 64; ++i) { l[i] = to_q31(0.5 * noise()); rr[i] = to_q31(0.5 * noise()); }
+            eq_block(e, l, rr, 64, set, b == 0);
+            idle_bad += e.ran != 0u;
+            idle_most = std::max(idle_most, e.ran);
+        }
+        std::snprintf(what, sizeof what, "U. idle: blocks 0 to 23 of part 2, every band at 0 dB, filter at most %u sections", idle_most);
+        verdict(what, idle_bad, 0, "faults");
+
+        u32 off_bad = 0;
+        EqSet off[4] = { { 56, EQ_OFF, 3, 24 }, { 111, EQ_OFF, 1, 24 }, { 159, EQ_OFF, 1, 24 }, { 207, EQ_OFF, 3, 24 } };
+        eq_clear(e);
+        for (int b = 0; b < 4; ++b) {
+            int l[64], rr[64];
+            for (int i = 0; i < 64; ++i) { l[i] = to_q31(0.5 * noise()); rr[i] = to_q31(0.5 * noise()); }
+            eq_block(e, l, rr, 64, off, b == 0);
+            off_bad += e.ran != 0u;
+        }
+        verdict("U. off: all four bands off, no section filtered", off_bad, 0, "faults");
+        rng = keep;
     }
 
     std::printf("%d failure(s)\n", failures);

@@ -456,6 +456,7 @@ struct Eq {
     u32 peak[EQ_BANDS];                                  // this block's most |out - in| of each band (0 for a band that did not run)
     u32 meter_at;                                        // the blocks metered; its low two bits are the start offset
     u32 meter_cycles;                                    // what the metering took this block, in cycles (0 on a computer)
+    u32 ran;                                             // the sections the last block filtered, a fading band's old kind counted too
     int ref[EQ_METER_N];                                 // a band's input at the frames metered
     u32 window[EQ_BANDS];                                // the most of each band's peaks over the window being gathered
     u32 window_n;                                        // the blocks of that window gone by
@@ -535,7 +536,7 @@ static inline void eq_clear(Eq& e) {
     }
     e.fader = EQ_BANDS;
     for (u32 i = 0; i < (u32)EQ_BANDS; ++i) e.peak[i] = e.window[i] = 0;
-    e.meter_at = e.meter_cycles = e.window_n = 0;
+    e.meter_at = e.meter_cycles = e.window_n = e.ran = 0;
     for (u32 i = 0; i < (u32)EQ_METER_N; ++i) e.ref[i] = 0;
 }
 
@@ -621,6 +622,7 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
     }
     for (u32 i = 0; i < (u32)EQ_BANDS; ++i) e.peak[i] = 0;   // a block that is not metered, or returns early, reads 0
     e.meter_cycles = 0;
+    e.ran = 0;                                           // counted below, before a fade's count moves on: its last block counts both kinds
     u32 meter = n == 64u, off = e.meter_at & 3u;
     if (meter) ++e.meter_at;
     u32 any = 0;
@@ -638,6 +640,8 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
         any = 1;
         eq_filt_cached(b.c, b.c_at, b.type, b.pos, b.rpos, b.gpos);
         if (fading) eq_filt_cached(b.o, b.o_at, b.old_type, b.pos, b.rpos, b.gpos);
+        e.ran += eq_sections_of(b.c);
+        if (fading) e.ran += eq_sections_of(b.o);
     }
     if (set_up) *set_up = eq_cycles();
     if (!any) return;                                    // all off: the sound goes out bit for bit as it came

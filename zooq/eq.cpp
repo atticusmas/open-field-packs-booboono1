@@ -32,7 +32,7 @@
 #include "eq_react.h"
 
 enum { ASK = 0, BLOCK_LEVEL_8 = 44, FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, SAID_MOST = 16, GESTURES_SAID_MOST = 64,
-       COST_SAID_MOST = 256, METER_SAID_MOST = 256, LEVELS_SAID_MOST = 128 };
+       COST_SAID_MOST = 256, METER_SAID_MOST = 256, WHOLE_SAID_MOST = 256, LEVELS_SAID_MOST = 128 };
 enum { PLACES = 17, MASTER = 16, BANDS = 4, KINDS_MOST = 6, GAIN_ZERO = EQ_GAIN_ZERO, GAIN_MOST = EQ_GAINS - 1 };
 
 extern "C" const Op1fCard op1f_card_eq OP1F_NAMED("op1f_card_eq");
@@ -91,42 +91,39 @@ static inline u32 kind_at(u32 band, u32 w) {             // the kind the word na
 // What the calls cost, in two parts: the setting up (glides, filters worked out) and the filtering, with the sections
 // that ran, and a fourth figure, the cycles the metering took (inside the filtering figure too: eq_block meters between the
 // bands). Summed over 1024 calls on the audio thread, then handed over in single words for the frame function's log.
+// A fifth figure, the whole call (eq_process from its first line after the early return to the end of eq_block), is kept
+// apart: for each section count 0 to 10 the most such call of the 1024, so the log shows the eq's own worst case at each
+// count and not only the most of all of them.
 static u32 cost_calls, cost_sums[4], cost_most[4];       // the audio thread's alone
-static volatile u32 cost_handed, cost_average[4], cost_highest[4];
+static u32 cost_by[11];                                  // the audio thread's alone: the most whole call at each section count
+static volatile u32 cost_handed, cost_average[4], cost_highest[4], cost_by_highest[11];
 
-static void cost_count(u32 set_up, u32 filtering, u32 sections, u32 metering) {
+static void cost_count(u32 set_up, u32 filtering, u32 sections, u32 metering, u32 whole) {
     u32 v[4] = { set_up, filtering, sections, metering };
     for (u32 i = 0; i < 4u; ++i) {
         cost_sums[i] += v[i];
         if (v[i] > cost_most[i]) cost_most[i] = v[i];
     }
+    u32 at = sections > 10u ? 10u : sections;
+    if (whole > cost_by[at]) cost_by[at] = whole;
     if (++cost_calls < 1024u) return;
     for (u32 i = 0; i < 4u; ++i) {
         cost_average[i] = cost_sums[i] >> 10;
         cost_highest[i] = cost_most[i];
         cost_sums[i] = cost_most[i] = 0;
     }
+    for (u32 i = 0; i < 11u; ++i) {
+        cost_by_highest[i] = cost_by[i];
+        cost_by[i] = 0;
+    }
     cost_calls = 0;
     ++cost_handed;
-}
-
-static u32 sections_of(const EqFilt& f) { return f.kind == (u32)EQ_OFF ? 0u : f.sections ? f.sections : 1u; }
-
-static u32 sections_run(const Eq& e) {
-    u32 n = 0;
-    for (u32 i = 0; i < (u32)BANDS; ++i) {
-        const EqBand& b = e.band[i];
-        u32 fading = b.fade < (u32)EQ_FADE_BLOCKS;
-        if (b.idle || (b.type == (u32)EQ_OFF && !fading)) continue;
-        n += sections_of(b.c);
-        if (fading) n += sections_of(b.o);
-    }
-    return n;
 }
 
 extern "C" void eq_process(const Op1fEffectBlock* now) OP1F_NAMED("eq_process");
 extern "C" void eq_process(const Op1fEffectBlock* now) {
     if (now->bytes < (u32)BLOCK_LEVEL_8 || now->state == 0) return;
+    u32 t_in = eq_cycles();                              // the whole call is timed from here, building set included
     const volatile u32* w = now->place < (u32)PLACES ? words[now->place] : FIRST;
     const int* v = now->values;
     EqSet set[BANDS];
@@ -141,7 +138,7 @@ extern "C" void eq_process(const Op1fEffectBlock* now) {
     u32 t0 = eq_cycles(), t1 = t0;
     eq_block(e, now->left, now->right, now->frames, set, now->fresh, &t1);
     u32 t2 = eq_cycles();
-    cost_count(t1 - t0, t2 - t1, sections_run(e), e.meter_cycles);
+    cost_count(t1 - t0, t2 - t1, e.ran, e.meter_cycles, t2 - t_in);
     eq_meter_hand(e, now->place < (u32)PLACES ? levels[now->place] : 0);
 }
 
@@ -553,24 +550,36 @@ static void say_page(u32 how, u32 where) {
     else op1f_log(3, LOG_FILE, 4, "eq: its page is no longer on the screen");
 }
 
-static struct { u32 seen, lines, sections, quiet, metering_lines; } cost;
+static struct { u32 seen, lines, sections, quiet, metering_lines, whole_lines, whole_high; } cost;
 
-// A line when the most sections of 1024 calls changed, else one in 16 (about every 12 s at two places): 256 at most. The
-// filtering figure of the line includes the metering (its own line follows it, 256 at most). The text of the first line is
-// the one the unit-run records of version 8 parse, and stays as it was.
+// A line when the most sections of 1024 calls changed, or when the most whole call of its window (the largest of the
+// cost_by_highest figures) is above every earlier window's, else one in 16 (about every 12 s at two places): 256 at most. So
+// the worst window always shows, and a run of quiet windows after a first one cannot hide it. The filtering figure of the id 5
+// line includes the metering (its own id 7 line follows it, 256 at most), and the id 9 line follows them under a cap of its
+// own: the most whole call at each section count 0 to 10, 0 where no call had that many. The text of the first line is the
+// one the unit-run records of version 8 parse, and stays as it was; so does the id 7 line's.
 static void say_cost() {
     u32 handed = cost_handed;
     if (handed == cost.seen) return;
     cost.seen = handed;
-    u32 sections = cost_highest[2];
-    if (sections == cost.sections && ++cost.quiet < 16u) return;
+    u32 sections = cost_highest[2], whole = 0, by[11];
+    for (u32 i = 0; i < 11u; ++i) {
+        by[i] = cost_by_highest[i];
+        if (by[i] > whole) whole = by[i];
+    }
+    u32 higher = whole > cost.whole_high;
+    if (higher) cost.whole_high = whole;
+    if (sections == cost.sections && !higher && ++cost.quiet < 16u) return;
     cost.sections = sections;
     cost.quiet = 0;
     if (++cost.lines > (u32)COST_SAID_MOST) return;
     op1f_log(3, LOG_FILE, 5, "eq: 1024 calls: setting up %u cycles on average, %u most; filtering %u on average, %u most; sections %u on average, %u most",
              cost_average[0], cost_highest[0], cost_average[1], cost_highest[1], cost_average[2], cost_highest[2]);
-    if (++cost.metering_lines > (u32)METER_SAID_MOST) return;
-    op1f_log(3, LOG_FILE, 7, "eq: metering, 1024 calls: %u cycles on average, %u most", cost_average[3], cost_highest[3]);
+    if (++cost.metering_lines <= (u32)METER_SAID_MOST)
+        op1f_log(3, LOG_FILE, 7, "eq: metering, 1024 calls: %u cycles on average, %u most", cost_average[3], cost_highest[3]);
+    if (++cost.whole_lines <= (u32)WHOLE_SAID_MOST)
+        op1f_log(3, LOG_FILE, 9, "eq: 1024 calls, the most a call by sections 0 to 10: %u %u %u %u %u %u %u %u %u %u %u",
+                 by[0], by[1], by[2], by[3], by[4], by[5], by[6], by[7], by[8], by[9], by[10]);
 }
 
 extern "C" void eq_frame(const Op1fFrame* now) OP1F_NAMED("eq_frame");
