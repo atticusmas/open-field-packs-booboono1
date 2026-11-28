@@ -24,7 +24,7 @@ op1f_card_eq_level:
 .global op1f_card_eq
 .type op1f_card_eq, STT_OBJECT
 op1f_card_eq:
-    .long 0x44524143, 64, 10, 8
+    .long 0x44524143, 64, 10, 9
     .ascii "eq"
     .fill 14, 1, 0
     .long eq_frame

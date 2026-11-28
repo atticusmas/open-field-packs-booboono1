@@ -9,7 +9,7 @@ This is an open-field pack. It is built with the tools and headers of the open-f
 - **Say what was tried.** Report what was built, what ran on the unit and what did not. A Mac test or a build is never proof that the unit works.
 - **Never change the unit.** the owner copies every pack and sends log zips from `~/Downloads`. Ask before any step that touches the unit.
 - Never push or publish, and never open a pull request (including a catalog listing), unless asked.
-- Never edit generated files: `eq_tables.h` comes from `gen_tables.py`, `eq_glyphs.h` comes from `gen_glyphs.py`, and `eq_card.s` comes from `pack_build.py card`.
+- Never edit generated files: `eq_tables.h` comes from `gen_tables.py`, `eq_glyphs.h` comes from `gen_glyphs.py`, `eq_animals.h` comes from `gen_animals.py`, and `eq_card.s` comes from `pack_build.py card`.
 - Audio thread: no float, no 64-bit multiply, no division by a variable, 1 KiB of stack, no logging, no waiting. Frame function: return quickly, and never write a file while disk mode is open.
 - Use `python3.12 -I` for open-field's tools, run from `~/open-field`.
 
@@ -40,6 +40,12 @@ python3.12 -I ~/open-field-eq/gen_glyphs.py
 ```
 
 That writes `eq_glyphs.h`. `NUMERAL_STROKE` in `gen_glyphs.py` sets the numerals' weight: change that one line and run it again.
+
+```bash
+python3.12 -I ~/open-field-eq/gen_animals.py
+```
+
+That writes `eq_animals.h`. `ANIMAL_STROKE` in `gen_animals.py` sets the animals' line weight and `WHALE_LIFT` the whale's height above the line: change one line and run it again. Its last line gives the cover bytes and the projection for all 14 animals (`COVER_BITS = 4` halves them if they pass the limit). `tests_page.cpp --preview DIR` also writes one sheet a drawn animal (`animal-NAME.ppm`) into the scratchpad.
 
 ```bash
 python3.12 -I tools/publish_check.py --forms-only ~/open-field-eq
