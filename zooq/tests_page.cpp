@@ -1881,6 +1881,108 @@ static void checks_hedgehog() {
           "grey's place 1 paints the %s in REST where the rabbit stood (the rabbit's ink is not painted: %s)", name_of(anim.band[2].animal), ink_painted((u32)EQ_RABBIT, (u32)EQ_POSE_REST) ? "it is" : "right");
 }
 
+// The highest row of one pose's ink within the page columns x_lo to x_hi (a cover of 96 or more): the back of the cat, apart from its tail.
+static int top_in(u32 animal, u32 q, int x_lo, int x_hi) {
+    const EqPose& p = pose_of(animal, q);
+    if (p.ink == (unsigned short)EQ_SPRITE_NONE) return 9999;
+    const EqSprite& sp = EQ_ANIMAL_SPRITES[p.ink];
+    int ax = EQ_SPOT_X[EQ_ANIMAL_BAND[animal]], ay = EQ_ANIMAL_FOOT_Y[animal] + (int)p.dy;
+    for (int r = 0; r < (int)sp.h; ++r)
+        for (int c = 0; c < (int)sp.w; ++c) {
+            int x = ax + (int)sp.dx + c;
+            if (x >= x_lo && x <= x_hi && cover_px(p.ink, c, r) >= 96) return ay + (int)sp.dy + r;
+        }
+    return 9999;
+}
+
+static int right_edge(u32 animal, u32 q) { Box b; return ink_box(animal, q, b) ? b.x1 : -9999; }
+
+// S. cat: and S. squirrel: (D-03, D-09, RESEARCH Pitfall 6): both face left (the template faces right and is mirrored), stand on row 159 in every
+// pose of the loop, and the move is bigger with the strength; K.: grey's four kinds paint the rabbit, hedgehog, cat and squirrel in turn.
+static void checks_cat_squirrel() {
+    const int ax = EQ_SPOT_X[2];
+    int off_foot = 0;
+    for (u32 q = 0; q <= 9u; ++q) { Box b; if (!ink_box((u32)EQ_CAT, q, b) || b.y1 != (int)EQ_GROUND_Y - 1) ++off_foot; }
+    check("S. cat:", off_foot == 0, "the ink's lowest row is 159 in REST and all nine poses of the loop (%d are not)", off_foot);
+    int rest_back = top_in((u32)EQ_CAT, 0, ax - 6, ax + 6), arch[3], build[3], settle[3];
+    bool ok = rest_back < 9999;
+    for (u32 st = 0; st < 3u; ++st) {
+        arch[st] = rest_back - top_in((u32)EQ_CAT, 4u + st, ax - 6, ax + 6);          // rows above REST's back
+        build[st] = rest_back - top_in((u32)EQ_CAT, 1u + st, ax - 6, ax + 6);
+        settle[st] = rest_back - top_in((u32)EQ_CAT, 7u + st, ax - 6, ax + 6);
+    }
+    ok = ok && arch[0] >= 2 && arch[0] <= 4 && arch[1] >= 4 && arch[1] <= 6 && arch[2] >= 6 && arch[2] <= 8;
+    check("S. cat:", ok, "the back is arched higher with the strength: it rises %d, %d, %d rows above REST's at PEAK (about 3, 5, 7), %d, %d, %d at BUILD and %d, %d, %d at SETTLE",
+          arch[0], arch[1], arch[2], build[0], build[1], build[2], settle[0], settle[1], settle[2]);
+    check("S. cat:", build[0] < arch[0] && build[1] < arch[1] && build[2] < arch[2] && settle[0] < arch[0] && settle[1] < arch[1] && settle[2] < arch[2] &&
+                     build[0] <= build[1] && build[1] <= build[2] && settle[0] <= settle[1] && settle[1] <= settle[2],
+          "BUILD and SETTLE are lower than PEAK at each strength and do not fall with it (%d, %d, %d and %d, %d, %d rows above REST's)", build[0], build[1], build[2], settle[0], settle[1], settle[2]);
+    int ticks[3], ticks_settle[3];
+    for (u32 st = 0; st < 3u; ++st) { ticks[st] = accent_sum((u32)EQ_CAT, 4u + st); ticks_settle[st] = accent_sum((u32)EQ_CAT, 7u + st); }
+    check("S. cat:", ticks[0] < ticks[1] && ticks[1] < ticks[2] && ticks_settle[0] < ticks_settle[1] && ticks_settle[1] < ticks_settle[2] && accent_sum((u32)EQ_CAT, 0) < ticks[0],
+          "the fur ticks are more with the strength: the accent's cover is %d at REST (whiskers), %d, %d, %d at PEAK and %d, %d, %d at SETTLE (1, 2, 3)",
+          accent_sum((u32)EQ_CAT, 0), ticks[0], ticks[1], ticks[2], ticks_settle[0], ticks_settle[1], ticks_settle[2]);
+    Box whisk, tail;
+    bool have = sprite_box(pose_of((u32)EQ_CAT, 0).accent, ax, EQ_ANIMAL_FOOT_Y[EQ_CAT], whisk) && ink_box((u32)EQ_CAT, 0, tail);
+    check("S. cat:", have && whisk.x1 < ax && tail.x1 > ax + 12,
+          "it faces left: its whiskers' box ends at x %d (left of its spot x %d) and its tail reaches x %d on the right", have ? whisk.x1 : 0, ax, have ? tail.x1 : 0);
+    // the squirrel
+    off_foot = 0;
+    for (u32 q = 0; q <= 9u; ++q) { Box b; if (!ink_box((u32)EQ_SQUIRREL, q, b) || b.y1 != (int)EQ_GROUND_Y - 1) ++off_foot; }
+    check("S. squirrel:", off_foot == 0, "the ink's lowest row is 159 in REST and all nine poses of the loop (%d are not)", off_foot);
+    int reach[3], reach_build[3], reach_settle[3], lines[3];
+    int reach_rest = right_edge((u32)EQ_SQUIRREL, 0);
+    for (u32 st = 0; st < 3u; ++st) {
+        reach[st] = right_edge((u32)EQ_SQUIRREL, 4u + st); reach_build[st] = right_edge((u32)EQ_SQUIRREL, 1u + st); reach_settle[st] = right_edge((u32)EQ_SQUIRREL, 7u + st);
+        lines[st] = accent_sum((u32)EQ_SQUIRREL, 4u + st);
+    }
+    check("S. squirrel:", reach_build[0] >= reach_rest && reach_build[2] > reach_rest && reach[0] < reach_rest && reach[1] < reach[0] && reach[2] < reach[1] &&
+                          reach_settle[0] > reach[0] && reach_settle[1] > reach[1] && reach_settle[2] > reach[2] && reach_settle[2] < reach_rest,
+          "the tail is flicked further over the back with the strength: the ink's right edge is x %d at REST, %d, %d, %d at PEAK (20, 40, 60 degrees), %d, %d, %d at BUILD (drawn back) and %d, %d, %d at SETTLE",
+          reach_rest, reach[0], reach[1], reach[2], reach_build[0], reach_build[1], reach_build[2], reach_settle[0], reach_settle[1], reach_settle[2]);
+    check("S. squirrel:", lines[0] < lines[1] && lines[1] < lines[2] && lines[0] > accent_sum((u32)EQ_SQUIRREL, 0),
+          "the motion lines are more with the strength: the accent's cover is %d at REST (the tail's inner line), %d, %d, %d at PEAK (1, 2, 3 lines)", accent_sum((u32)EQ_SQUIRREL, 0), lines[0], lines[1], lines[2]);
+    Box inner;
+    have = sprite_box(pose_of((u32)EQ_SQUIRREL, 0).accent, ax, EQ_ANIMAL_FOOT_Y[EQ_SQUIRREL], inner) && ink_box((u32)EQ_SQUIRREL, 0, tail);
+    check("S. squirrel:", have && inner.x0 > ax && tail.x0 < ax - 8,
+          "it faces left: its tail's inner line starts at x %d (right of its spot x %d) and its head reaches x %d on the left", have ? inner.x0 : 0, ax, have ? tail.x0 : 0);
+    // K.: grey's four kinds, as ochre's: each REST ink mask at its place on the painted page
+    static const u32 GREY[4] = { EQ_RABBIT, EQ_HEDGEHOG, EQ_CAT, EQ_SQUIRREL };
+    static const u32 GREY_KIND[4] = { EQ_BELL, EQ_NOTCH, EQ_BPASS, EQ_HSHELF };
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    int all = 0;
+    char names[64] = "";
+    for (u32 k = 0; k < 4u; ++k) {
+        u32 kinds[4] = { EQ_LSHELF, EQ_BELL, GREY_KIND[k], EQ_HSHELF }, idx[4] = { 0, 0, k, 0 };
+        EqPageIn page = page_kinds(kinds, steps, 0);
+        EqReactAll react;
+        eq_react_clear(react);
+        EqAnimalsIn anim;
+        eq_animals_fill(anim, page, idx, react, 0);
+        paint_scene(page, anim);
+        if (anim.band[2].animal == GREY[k] && ink_painted(GREY[k], (u32)EQ_POSE_REST)) ++all;
+        std::snprintf(names + std::strlen(names), sizeof names - std::strlen(names), "%s%s", k ? ", " : "", name_of(anim.band[2].animal));
+    }
+    check("K.", all == 4, "grey's bell, notch, band-pass and high shelf paint the %s (each REST ink mask at its place on the page: %d of 4)", names, all);
+    // a gain readout on grey's high shelf stands the squirrel in its BIG pose; on the band-pass (no gain) the cat stays in its loop pose
+    for (int with_gain = 0; with_gain < 2; ++with_gain) {
+        u32 kinds[4] = { EQ_LSHELF, EQ_BELL, with_gain ? (u32)EQ_HSHELF : (u32)EQ_BPASS, EQ_HSHELF }, idx[4] = { 0, 0, with_gain ? 3u : 2u, 0 };
+        EqPageIn page = page_kinds(kinds, steps, 0);
+        page.band[2].readout = EQ_READ_GAIN;
+        EqReactAll react;
+        eq_react_clear(react);
+        react.band[2].phase = 2;
+        react.band[2].strength = 2;
+        EqAnimalsIn anim;
+        eq_animals_fill(anim, page, idx, react, 3000);
+        paint_scene(page, anim);
+        u32 want_animal = with_gain ? (u32)EQ_SQUIRREL : (u32)EQ_CAT, want_pose = with_gain ? (u32)EQ_POSE_BIG : eq_pose_of(react.band[2]);
+        check("K.", anim.band[2].animal == want_animal && anim.band[2].pose == want_pose && ink_painted(want_animal, want_pose),
+              "a gain readout on grey's %s paints the %s at pose %u (%s), its ink painted", with_gain ? "high shelf" : "band-pass", name_of(anim.band[2].animal), anim.band[2].pose,
+              with_gain ? "BIG" : "its loop pose, not BIG");
+    }
+}
+
 // The pixels an animal's masks cover (a cover of 1 or more), set into one picture's flags: a sink that only notes them.
 struct CoverSink {
     unsigned char* flags;
@@ -2293,6 +2395,7 @@ int main(int argc, char** argv) {
     checks_pop();
     checks_five();
     checks_hedgehog();
+    checks_cat_squirrel();
     checks_scene();
     checks_levels();
     checks_motion();

@@ -849,6 +849,89 @@ def hedgehog(pose_no, k=1.0):
     return p
 
 
+CAT_SCALE = 1.0              # grey, small: 0.6 to 1.5 times the rabbit's rest box (ANIM-02)
+CAT_ARCH = {'build': {1: 1.0, 2: 1.5, 3: 2.0}, 'peak': {1: 3.0, 2: 5.0, 3: 7.0}, 'settle': {1: 1.5, 2: 2.5, 3: 3.5}}   # how high the back rises (px, D-09)
+CAT_TAIL_UP = {'build': {1: 0.2, 2: 0.3, 3: 0.4}, 'peak': {1: 0.7, 2: 0.85, 3: 1.0}, 'settle': {1: 0.3, 2: 0.4, 3: 0.5}}  # the tail's way from curled to up
+CAT_TICKS = {1: [0.0], 2: [-4.0, 4.0], 3: [-7.0, 0.0, 7.0]}  # the fur ticks along the arched back (x in design units), 1, 2, 3 by strength
+CAT_BODY = (0.0, -9.0, 13.0, 6.5)                            # centre x, centre y, rx, ry of the body
+
+
+def cat(pose_no, k=1.0):
+    """The cat, our own drawing from board M's small-animal template in board O's line style: body, head, short ears, eye, whiskers in
+    the band's colour and a curled tail; drawn facing right, as the template is, and mirrored in x so that it faces left like every
+    page animal. It arches its back (D-03): BUILD the back rising, PEAK the back arched high (3, 5, 7 px above rest for strength 1, 2,
+    3: D-09) with the tail up and fur ticks in the band's colour (1, 2, 3), SETTLE coming down. The legs stay where they are."""
+    p = Pose(CAT_SCALE * k)
+    phase, st = loop_of(pose_no)
+    arch = CAT_ARCH[phase][st] / (CAT_SCALE * k) if phase else 0.0
+    up = CAT_TAIL_UP[phase][st] if phase else 0.0
+    cx, cy, rx, ry = CAT_BODY
+    p.push([('mirror',)])
+    for x in (-9.5, -5.0, 4.0, 8.5):                         # the legs, behind the body
+        p.shape(rect(x, -4, x + 3, 4), True, 'ink', 'black')
+    root = (-12.0, cy - 1.0 - arch * 0.5)
+    ctrl = (lerp(-25.0, -17.0, up), lerp(-11.0, -22.0, up) - arch * 0.5)
+    tip = (lerp(-22.0, -14.0, up), lerp(-25.0, -35.0, up) - arch * 0.5)
+    p.path('M%g,%g Q%g,%g %g,%g' % (root + ctrl + tip))      # the tail
+    p.path('M%g,%g Q%g,%g %g,%g' % (tip[0], tip[1], tip[0] + 1.0, tip[1] - 3.0, tip[0] + 4.0, tip[1] - 2.0))   # its curl
+    def back(x):                                             # the row of the top of the back at x
+        e = max(0.0, 1.0 - ((x - cx) / rx) ** 2)
+        return cy - ry * math.sqrt(e) - arch * e
+    pts = []
+    for x, y in arc(cx - rx, cx + rx, cy - ry, cy + ry, 0, 360)[:-1]:     # the body, its top half raised into the arch
+        pts.append((x, y - arch * max(0.0, 1.0 - ((x - cx) / rx) ** 2)) if y < cy else (x, y))
+    p.shape(pts, True, 'ink', 'black')
+    hx, hy = 16.0, -15.0 + arch * 0.25                       # the head, a little lower for the arch
+    p.circle(hx, hy, 5.5, 'ink', fill='black')
+    p.shape([(hx - 4.0, hy - 3.5), (hx - 3.0, hy - 10.0), (hx + 1.5, hy - 5.0)], True, 'ink', 'black')    # the ears
+    p.shape([(hx + 0.5, hy - 5.0), (hx + 4.0, hy - 10.0), (hx + 5.0, hy - 2.5)], True, 'ink', 'black')
+    p.circle(hx + 2.5, hy - 1.0, 0.9)                        # the eye
+    p.dot(hx + 5.2, hy + 1.0)                                # the nose
+    p.path('M%g,%g L%g,%g M%g,%g L%g,%g' % (hx + 5.0, hy + 2.0, hx + 9.0, hy + 0.5, hx + 5.0, hy + 3.0, hx + 9.0, hy + 3.5), 'accent')   # whiskers
+    if phase in ('peak', 'settle'):                          # fur ticks along the arched back
+        for x in CAT_TICKS[st]:
+            y = back(x)
+            p.path('M%g,%g L%g,%g' % (x, y - 0.5, x + x * 0.08, y - 4.0), 'accent', opacity=1.0 if phase == 'peak' else 0.6)
+    p.pop()
+    return p
+
+
+SQUIRREL_SCALE = 1.0         # grey, small: 0.6 to 1.5 times the rabbit's rest box (ANIM-02)
+SQUIRREL_FLICK = {'build': {1: -8.0, 2: -11.0, 3: -14.0}, 'peak': {1: 20.0, 2: 40.0, 3: 60.0}, 'settle': {1: 8.0, 2: 14.0, 3: 20.0}}   # the tail's turn from rest (degrees)
+SQUIRREL_PIVOT = (-9.0, -7.0)                                # the tail's root
+
+
+def squirrel(pose_no, k=1.0):
+    """The squirrel, our own drawing from board M's small-animal template in board O's line style: body, head, ear, eye and a big tail
+    with its inner line in the band's colour; drawn facing right and mirrored in x so that it faces left like every page animal. It
+    flicks its tail (D-03): BUILD the tail drawn back, PEAK the tail flicked up and over (20, 40 and 60 degrees from rest for
+    strength 1, 2, 3) with motion lines in the band's colour (1, 2, 3), SETTLE the tail coming back. It has a gain (a high shelf), so
+    the generator draws its BIG pose too (D-15). The legs stay where they are."""
+    p = Pose(SQUIRREL_SCALE * k)
+    phase, st = loop_of(pose_no)
+    a = SQUIRREL_FLICK[phase][st] if phase else 0.0
+    px, py = SQUIRREL_PIVOT
+    p.push([('mirror',)])
+    p.push([('rotate', a, px, py)])                          # the tail, behind the body, turned about its root
+    p.ellipse(-14.0, -19.0, 6.5, 13.0, -12.0, 'ink', 'black')
+    p.path('M-11,-11 Q-18,-19 -16,-29', 'accent')            # the tail's inner line
+    p.pop()
+    p.shape([(-7.0, -4.0), (-2.0, -4.0), (-2.0, 1.5), (1.5, 1.5), (1.5, 3.5), (-7.0, 3.5)], True, 'ink', 'black')     # the hind leg and its foot
+    p.shape(rect(6.5, -6.0, 10.0, 3.5), True, 'ink', 'black')         # the front leg
+    p.ellipse(0, -10, 10, 7, -25.0, 'ink', 'black')          # the body, tilted: the head is up
+    p.circle(10.5, -19.5, 5.5, 'ink', fill='black')          # the head
+    p.shape([(7.5, -23.0), (8.5, -28.5), (12.5, -24.0)], True, 'ink', 'black')     # the ear
+    p.circle(12.5, -20.5, 0.8)                               # the eye
+    p.dot(16, -18)                                           # the nose
+    if phase == 'peak':                                      # motion lines behind the tail's tip, 1, 2, 3 by strength
+        tip = math.degrees(math.atan2(-(-29.0 - py), -16.0 - px))      # the tip's angle about the root, 0 right, 90 up
+        for i in range(st):
+            r = 27.0 + 3.5 * i
+            p.shape(arc(px - r, px + r, py - r, py + r, tip - a + 6.0, tip - a + 22.0), False, 'accent', None, 1.0)
+    p.pop()
+    return p
+
+
 def qbez(p0, c, p1, n=16):
     """n + 1 points along the quadratic curve p0, c, p1."""
     return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * c[0] + t * t * p1[0], (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * c[1] + t * t * p1[1])
@@ -933,6 +1016,10 @@ def drawing(animal, pose_no, shift=0):
         return bear(pose_no, k)
     if animal == 'hedgehog':
         return hedgehog(pose_no, k)
+    if animal == 'cat':
+        return cat(pose_no, k)
+    if animal == 'squirrel':
+        return squirrel(pose_no, k)
     if animal == 'tiger':
         return tiger(pose_no, k)
     if animal == 'rabbit':
