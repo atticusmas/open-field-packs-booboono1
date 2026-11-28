@@ -540,19 +540,57 @@ static inline void eq_clear(Eq& e) {
     for (u32 i = 0; i < (u32)EQ_METER_N; ++i) e.ref[i] = 0;
 }
 
-// The frames looked at: every fourth, from `off` (0 to 3). eq_meter_take keeps a band's input there, eq_meter_peak answers
-// the larger of `most` and the largest |x - kept| after the band has run. The difference stays far inside 32 bits (the
-// sound is held at 2 FS between bands).
+// The frames looked at: every fourth, from `off` (0 to 3): frames off + 4 j, j from 0 to 15. eq_meter_take keeps a band's
+// input there, eq_meter_peak answers the larger of `most` and the largest |x - kept| after the band has run. The difference
+// stays far inside 32 bits (the sound is held at 2 FS between bands). Both are written out frame by frame, with no loop: in
+// eq_process the compiler laid the loops out as branch loops of 6 and 10 instructions a frame metered (07-02-SUMMARY), and an
+// unroll pragma is not honoured by the toolchain's GCC 8. The 16 frames, their stride and the magnitude are the loops' own.
+static_assert(EQ_METER_N == 16, "eq_meter_take and eq_meter_peak are written out for 16 frames");
+
+static inline u32 eq_peak_of(int x, int kept, u32 most) {
+    int d = x - kept;
+    u32 a = d < 0 ? (u32)-d : (u32)d;
+    return a > most ? a : most;
+}
+
 static inline void eq_meter_take(const int* x, int* ref, u32 off) {
-    for (u32 j = 0; j < (u32)EQ_METER_N; ++j) ref[j] = x[(j << 2) + off];
+    const int* p = x + off;
+    ref[0] = p[0];
+    ref[1] = p[4];
+    ref[2] = p[8];
+    ref[3] = p[12];
+    ref[4] = p[16];
+    ref[5] = p[20];
+    ref[6] = p[24];
+    ref[7] = p[28];
+    ref[8] = p[32];
+    ref[9] = p[36];
+    ref[10] = p[40];
+    ref[11] = p[44];
+    ref[12] = p[48];
+    ref[13] = p[52];
+    ref[14] = p[56];
+    ref[15] = p[60];
 }
 
 static inline u32 eq_meter_peak(const int* x, const int* ref, u32 off, u32 most) {
-    for (u32 j = 0; j < (u32)EQ_METER_N; ++j) {
-        int d = x[(j << 2) + off] - ref[j];
-        u32 a = d < 0 ? (u32)-d : (u32)d;
-        if (a > most) most = a;
-    }
+    const int* p = x + off;
+    most = eq_peak_of(p[0], ref[0], most);
+    most = eq_peak_of(p[4], ref[1], most);
+    most = eq_peak_of(p[8], ref[2], most);
+    most = eq_peak_of(p[12], ref[3], most);
+    most = eq_peak_of(p[16], ref[4], most);
+    most = eq_peak_of(p[20], ref[5], most);
+    most = eq_peak_of(p[24], ref[6], most);
+    most = eq_peak_of(p[28], ref[7], most);
+    most = eq_peak_of(p[32], ref[8], most);
+    most = eq_peak_of(p[36], ref[9], most);
+    most = eq_peak_of(p[40], ref[10], most);
+    most = eq_peak_of(p[44], ref[11], most);
+    most = eq_peak_of(p[48], ref[12], most);
+    most = eq_peak_of(p[52], ref[13], most);
+    most = eq_peak_of(p[56], ref[14], most);
+    most = eq_peak_of(p[60], ref[15], most);
     return most;
 }
 
