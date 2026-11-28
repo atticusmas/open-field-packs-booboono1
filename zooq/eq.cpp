@@ -32,7 +32,7 @@
 #include "eq_react.h"
 
 enum { ASK = 0, BLOCK_LEVEL_8 = 44, FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, SAID_MOST = 16, GESTURES_SAID_MOST = 64,
-       COST_SAID_MOST = 256, METER_SAID_MOST = 256 };
+       COST_SAID_MOST = 256, METER_SAID_MOST = 256, LEVELS_SAID_MOST = 128 };
 enum { PLACES = 17, MASTER = 16, BANDS = 4, KINDS_MOST = 6, GAIN_ZERO = EQ_GAIN_ZERO, GAIN_MOST = EQ_GAINS - 1 };
 
 extern "C" const Op1fCard op1f_card_eq OP1F_NAMED("op1f_card_eq");
@@ -431,6 +431,28 @@ static struct { EqReadout band[BANDS]; u32 where; u32 freq_seen[BANDS]; } readou
 // What each band's animal is doing: the frame function's alone. The animals follow the place whose page is up.
 static EqReactAll animals;
 
+// What the animals' levels were over the last 256 frames with the page up, for tuning the thresholds from the unit's log (D-12):
+// the most level of each band, the frames it moved (strength above 0) and the frames at strength 3. The frame function's alone.
+static struct { u32 frames, lines, most[BANDS], moving[BANDS], strong[BANDS]; } tuning;
+
+static void tuning_clear() {
+    tuning.frames = 0;
+    for (u32 b = 0; b < (u32)BANDS; ++b) tuning.most[b] = tuning.moving[b] = tuning.strong[b] = 0;
+}
+
+// Every 256 frames with the page up, a line when a band moved, for the place whose page is up: for each band, blue to red, the
+// most level in dB below full scale (3 dB steps), the frames it moved and the frames at strength 3. 128 lines at most.
+static void say_levels(u32 place) {
+    u32 moved = 0;
+    for (u32 b = 0; b < (u32)BANDS; ++b) moved |= tuning.moving[b];
+    if (moved && ++tuning.lines <= (u32)LEVELS_SAID_MOST)
+        op1f_log(3, LOG_FILE, 8, "eq: 256 frames of place %u: most %d/%d/%d/%d dB, moving %u/%u/%u/%u, strength 3 %u/%u/%u/%u", place,
+                 eq_db_of(tuning.most[0]), eq_db_of(tuning.most[1]), eq_db_of(tuning.most[2]), eq_db_of(tuning.most[3]),
+                 tuning.moving[0], tuning.moving[1], tuning.moving[2], tuning.moving[3],
+                 tuning.strong[0], tuning.strong[1], tuning.strong[2], tuning.strong[3]);
+    tuning_clear();
+}
+
 // What the input function noted since the last frame, onto the place whose page is up (nowhere when none is).
 static void take_gestures(u32 p, u32 ms) {
     for (u32 b = 0; b < (u32)BANDS; ++b) {
@@ -575,6 +597,7 @@ extern "C" void eq_frame(const Op1fFrame* now) {
     if (shown != readouts.where) {                       // the page left, or another place's came up: no stale readout
         for (u32 b = 0; b < (u32)BANDS; ++b) eq_readout_clear(readouts.band[b]);
         eq_react_clear(animals);                         // nor a stale animal: the levels of this place are read afresh
+        tuning_clear();
         readouts.where = shown;
     }
     for (u32 b = 0; b < (u32)BANDS; ++b) {
@@ -594,6 +617,13 @@ extern "C" void eq_frame(const Op1fFrame* now) {
             in[b].off = w_off(w);
         }
         eq_react_step(animals, in, now->ms);
+        for (u32 b = 0; b < (u32)BANDS; ++b) {
+            const EqReact& a = animals.band[b];
+            if (a.level > tuning.most[b]) tuning.most[b] = a.level;
+            if (a.strength > 0u) ++tuning.moving[b];
+            if (a.strength >= 3u) ++tuning.strong[b];
+        }
+        if (++tuning.frames >= 256u) say_levels(shown);
     }
     take_holds(shown, now->ms);
     take_gestures(shown, now->ms);
