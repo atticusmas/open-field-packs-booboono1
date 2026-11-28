@@ -1105,6 +1105,40 @@ int main() {
         rng = keep;
     }
 
+    // W. The quarter steps (version 11): eq_set_pos puts fine 0 to 3 a quarter of a step apart, the top step has none, and a
+    // bell of +12 dB on ochre at step 100 and a quarter step k is loudest at its own corner, 20 x 2^((100 + k/4)/24) Hz: its
+    // gain there within 0.1 dB of +12, and above what the bell of the step below gives there.
+    {
+        EqSet a = { 100, EQ_BELL, 1, 48 }; a.fine = 3;
+        EqSet top = { (u32)EQ_STEPS - 1u, EQ_BELL, 1, 48 }; top.fine = 2;
+        u32 pos_bad = (eq_set_pos(a) != 100u * 256u + 192u) + (eq_held(top).fine != 0u) + (eq_set_pos(eq_held(top)) != ((u32)EQ_STEPS - 1u) << 8);
+        verdict("W. eq_set_pos: quarter steps, none above the top step", pos_bad, 0, "faults");
+        double worst = 0, least_lead = 1e9;
+        static Eq e;
+        for (u32 k = 1; k < 4u; ++k) {
+            double f = 20.0 * std::pow(2.0, (100.0 + k / 4.0) / 24.0), gain_db[2];
+            for (int which = 0; which < 2; ++which) {
+                EqSet s[4] = { { 0, EQ_OFF, 0, 24 }, { 100, EQ_BELL, 1, 48 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 } };
+                s[1].fine = which == 0 ? k : 0u;
+                eq_clear(e);
+                double in = 0, out = 0; long t = 0;
+                for (int b = 0; b < 400; ++b) {
+                    int l[64], rr[64];
+                    for (int i = 0; i < 64; ++i, ++t) l[i] = rr[i] = to_q31(0.1 * std::sin(2 * M_PI * f * t / RATE));
+                    double blk_in = 0;
+                    for (int i = 0; i < 64; ++i) blk_in += (l[i] / FULL) * (l[i] / FULL);
+                    eq_block(e, l, rr, 64, s, b == 0);
+                    if (b >= 200) { in += blk_in; for (int i = 0; i < 64; ++i) out += (l[i] / FULL) * (l[i] / FULL); }
+                }
+                gain_db[which] = 10 * std::log10(out / in);
+            }
+            worst = std::fmax(worst, std::fabs(gain_db[0] - 12.0));
+            least_lead = std::fmin(least_lead, gain_db[0] - gain_db[1]);
+        }
+        verdict("W. a bell at a quarter step: +12 dB at its own corner", worst, 0.1, "dB");
+        verdict("W. ... and louder there than the step below's (least lead)", least_lead > 0 ? 0 : 1, 0, "faults");
+    }
+
     std::printf("%d failure(s)\n", failures);
     return failures;
 }

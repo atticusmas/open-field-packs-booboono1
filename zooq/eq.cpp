@@ -10,11 +10,13 @@
 //   frequency as heard (so an LFO moves it), and these gestures. The value a gesture changes shows in its corner for a
 //   second and a half after the last change (gain, Q, or the kind's label lit), the other numerals dimmed; a turn of the
 //   frequency, or a shift + click, ends it at once:
-//     turn            the band's frequency (the effect's four values: the unit turns them, and the LFOs move them)
+//     turn            the band's frequency (the effect's four values, in 96ths of an octave). The EQ takes the turn and sets
+//                     the value itself (op1f_param_set), accelerated (eq_turn.h): a slow turn moves one 96th of an octave a
+//                     detent, a fast one up to a third of an octave. The LFOs still move the values
 //     shift + turn    its gain, -12 to +12 dB in half dB, on a bell and the shelves; on the other kinds (the cuts, the
 //                     notch, the band-pass) the remembered gain shows greyed and stays as it is
-//     click           its next Q preset, the last back to the first
-//     press + turn    its kind, through what the band offers (eq_filter.h's kinds):
+//     press + turn    its Q preset, the first to the last, held at both ends
+//     click           its next kind, the last back to the first, through what the band offers (eq_filter.h's kinds):
 //       blue   low shelf, high-pass 6/12/24/36 dB/oct, notch
 //       ochre  bell, notch, band-pass, low shelf
 //       grey   bell, notch, band-pass, high shelf
@@ -30,6 +32,7 @@
 #include "eq_filter.h"
 #include "eq_page.h"
 #include "eq_react.h"
+#include "eq_turn.h"
 
 enum { ASK = 0, BLOCK_LEVEL_8 = 44, FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, SAID_MOST = 16, GESTURES_SAID_MOST = 64,
        COST_SAID_MOST = 256, METER_SAID_MOST = 256, WHOLE_SAID_MOST = 256, LEVELS_SAID_MOST = 128 };
@@ -39,16 +42,17 @@ extern "C" const Op1fCard op1f_card_eq OP1F_NAMED("op1f_card_eq");
 
 static_assert(sizeof(Eq) <= 4096, "the recipe asks 4096 bytes a place");
 
-// The kinds each band offers, in the order press and turn steps through them, and the range of its frequency (the
-// recipe's values: steps of a 24th of an octave above 20 Hz).
+// The kinds each band offers, in the order a click steps through them, and the range of its frequency (the recipe's values:
+// quarter steps, 96ths of an octave above 20 Hz; EQ_FINE values a step of eq_tables.h's 24ths).
 static const unsigned char OFFERS[BANDS][KINDS_MOST] = {
     { EQ_LSHELF, EQ_HP6, EQ_HP12, EQ_HP24, EQ_HP36, EQ_NOTCH },
     { EQ_BELL, EQ_NOTCH, EQ_BPASS, EQ_LSHELF, 0, 0 },
     { EQ_BELL, EQ_NOTCH, EQ_BPASS, EQ_HSHELF, 0, 0 },
     { EQ_HSHELF, EQ_LP6, EQ_LP12, EQ_LP24, EQ_LP36, EQ_NOTCH } };
 static const u32 OFFERED[BANDS] = { 6, 4, 4, 6 };
-static const u32 STEP_LEAST[BANDS] = { 14, 48, 48, 159 }, STEP_MOST[BANDS] = { 111, 222, 222, 231 };
-static const int STEP_FIRST[BANDS] = { 56, 111, 159, 207 };   // the recipe's `start` of each value
+static const u32 VALUE_LEAST[BANDS] = { 14 * EQ_FINE, 48 * EQ_FINE, 48 * EQ_FINE, 159 * EQ_FINE };
+static const u32 VALUE_MOST[BANDS] = { 111 * EQ_FINE, 222 * EQ_FINE, 222 * EQ_FINE, 231 * EQ_FINE };
+static const int VALUE_FIRST[BANDS] = { 56 * EQ_FINE, 111 * EQ_FINE, 159 * EQ_FINE, 207 * EQ_FINE };   // the recipe's `start`s
 
 // ---------------------------------------------------------------- what a band is set to, as one word
 
@@ -129,7 +133,9 @@ extern "C" void eq_process(const Op1fEffectBlock* now) {
     EqSet set[BANDS];
     for (u32 i = 0; i < (u32)BANDS; ++i) {
         u32 x = w[i];
-        set[i].step = held(v[i], STEP_LEAST[i], STEP_MOST[i]);
+        u32 value = held(v[i], VALUE_LEAST[i], VALUE_MOST[i]);   // quarter steps
+        set[i].step = value >> 2;
+        set[i].fine = value & 3u;
         set[i].kind = w_off(x) ? (u32)EQ_OFF : kind_at(i, x);
         set[i].q = w_q(x);
         set[i].gain = w_gain(x);
@@ -145,12 +151,12 @@ extern "C" void eq_process(const Op1fEffectBlock* now) {
 // ---------------------------------------------------------------- keys and knobs, on the key thread
 
 // Totals only the input function writes, single words; the frame function takes what changed since it last looked.
-static volatile int gain_turned[BANDS], kind_turned[BANDS];
-static volatile u32 freq_turned[BANDS];                  // turns of the frequency (the unit makes them): only counted here
-static volatile u32 q_clicked[BANDS], resets[BANDS];
+static volatile int gain_turned[BANDS], q_turned[BANDS], freq_turned[BANDS];   // in 1024ths a detent
+static volatile u32 freq_turns[BANDS];                   // the frequency's turns counted, so the frame ends the corner's readout
+static volatile u32 kind_clicked[BANDS], resets[BANDS];
 static volatile u32 presses[BANDS];                      // the knob's presses counted, a new press a new number
 static volatile u32 pressed, turned_in_press, shifted_press;   // knobs held down, turned or with shift, by bit
-// Written by the frame function alone: the press whose hold switched the band, so its click is not a Q.
+// Written by the frame function alone: the press whose hold switched the band, so its click is not a kind.
 static volatile u32 held_press[BANDS];
 
 enum { KEY_CLICK = 54, KEY_PRESS = 61 };
@@ -178,8 +184,8 @@ extern "C" int eq_input(const Op1fInput* e) {
     if (what == (u32)OP1F_TURN) {
         if (key >= (u32)BANDS) return 0;
         u32 bit = 1u << key;
-        if (pressed & bit) {                             // press and turn: the kind
-            kind_turned[key] += e->turn;
+        if (pressed & bit) {                             // press and turn: the Q
+            q_turned[key] += e->turn;
             turned_in_press |= bit;
             return 1;
         }
@@ -187,15 +193,16 @@ extern "C" int eq_input(const Op1fInput* e) {
             gain_turned[key] += e->turn;
             return 1;
         }
-        ++freq_turned[key];                              // counted, so the frame can end the corner's readout
-        return 0;                                        // a turn: the unit turns the frequency
+        freq_turned[key] += e->turn;                     // a turn: the frequency, set by the frame function, accelerated
+        ++freq_turns[key];
+        return 1;
     }
-    if (key - (u32)KEY_CLICK < (u32)BANDS) {             // a click: the next Q; with shift, the band's first settings
+    if (key - (u32)KEY_CLICK < (u32)BANDS) {             // a click: the next kind; with shift, the band's first settings
         u32 band = key - (u32)KEY_CLICK, bit = 1u << band;
         u32 down = what == (u32)OP1F_DOWN || what == (u32)OP1F_DOWN_SHIFT;
         if (down && !(turned_in_press & bit) && held_press[band] != presses[band]) {
             if (what == (u32)OP1F_DOWN_SHIFT || e->shift || (shifted_press & bit)) ++resets[band];
-            else ++q_clicked[band];
+            else ++kind_clicked[band];
         }
         return down || what == (u32)OP1F_UP;
     }
@@ -228,8 +235,9 @@ extern "C" void eq_changed(unsigned where, unsigned which, unsigned how) {
 static struct {
     u32 started, riding, to_read, to_write, lines, gesture_lines;
     u32 mine[PLACES][BANDS];                             // what the frame function set the words to
-    int gain_seen[BANDS], kind_seen[BANDS];
-    u32 q_seen[BANDS], resets_seen[BANDS];
+    int gain_seen[BANDS], q_turn_seen[BANDS], freq_seen[BANDS];
+    u32 kind_seen[BANDS], resets_seen[BANDS];
+    EqTurn turn[BANDS];                                  // each frequency knob's speed (eq_turn.h)
     u32 press_seen[BANDS], press_ms[BANDS];              // the press being timed, and when the frame first saw it
     char text[KEPT_ROOM];
 } keeps;
@@ -411,7 +419,7 @@ static void take_holds(u32 p, u32 ms) {
             continue;
         }
         if (held_press[b] == press || ms - keeps.press_ms[b] < (u32)HOLD_MS) continue;
-        held_press[b] = press;                           // its click, when the knob comes up, is not a Q
+        held_press[b] = press;                           // its click, when the knob comes up, is not a kind
         if (p >= (u32)PLACES) continue;
         u32 w = keeps.mine[p][b];
         keeps.mine[p][b] = word_of(w_type(w), w_q(w), w_gain(w), !w_off(w));
@@ -454,9 +462,9 @@ static void say_levels(u32 place) {
 static void take_gestures(u32 p, u32 ms) {
     for (u32 b = 0; b < (u32)BANDS; ++b) {
         int gain = steps_of(gain_turned[b], &keeps.gain_seen[b]);
-        int kind = steps_of(kind_turned[b], &keeps.kind_seen[b]);
-        u32 clicks = q_clicked[b] - keeps.q_seen[b];
-        keeps.q_seen[b] += clicks;
+        int qs = steps_of(q_turned[b], &keeps.q_turn_seen[b]);
+        u32 clicks = kind_clicked[b] - keeps.kind_seen[b];
+        keeps.kind_seen[b] += clicks;
         u32 reset = resets[b] - keeps.resets_seen[b];
         keeps.resets_seen[b] += reset;
         if (p < (u32)PLACES && reset) {                  // the band's first settings, its frequency too
@@ -464,17 +472,18 @@ static void take_gestures(u32 p, u32 ms) {
             words[p][b] = FIRST[b];
             keeps.to_write |= 1u << p;
             eq_readout_clear(readouts.band[b]);          // the band is back at its first settings: no readout
-            int answer = op1f_param_set(&op1f_card_eq, ASK, p, b, STEP_FIRST[b]);
+            int answer = op1f_param_set(&op1f_card_eq, ASK, p, b, VALUE_FIRST[b]);
             say_gesture(p, b, answer == 0 ? "shift+click: its first settings" : "shift+click: its first settings, but not its frequency");
             continue;
         }
-        if (p >= (u32)PLACES || (gain == 0 && kind == 0 && clicks == 0)) continue;
+        if (p >= (u32)PLACES || (gain == 0 && qs == 0 && clicks == 0)) continue;
         u32 w = keeps.mine[p][b];
-        u32 t = held((int)w_type(w) + kind, 0, OFFERED[b] - 1u);
-        eq_react_turn(animals, b, w_type(w), t, kind, ms);   // a press+turn step that moves the kind pops the new animal in (D-16)
-        u32 kind_now = (u32)OFFERS[b][t];                // the kind after this frame's press and turn
+        u32 t = w_type(w) < OFFERED[b] ? w_type(w) : 0u;
+        for (u32 c = clicks & 7u; c > 0u; --c) t = t + 1u < OFFERED[b] ? t + 1u : 0u;   // the next kind, the last back to the first
+        eq_react_turn(animals, b, w_type(w), t, (int)clicks, ms);   // a click that moves the kind pops the new animal in (D-16)
+        u32 kind_now = (u32)OFFERS[b][t];                // the kind after this frame's clicks
         u32 g = eq_gain_after(kind_now, w_gain(w), gain);   // D-13: a kind without gain keeps the gain it has
-        u32 q = (w_q(w) + clicks) & 3u;
+        u32 q = held((int)w_q(w) + qs, 0, 3);            // press and turn: the Q, held at both ends
         u32 next = word_of(t, q, g, w_off(w));
         if (next != w) {                                 // nothing changed (shift+turn on a notch): nothing to keep
             keeps.mine[p][b] = next;
@@ -482,11 +491,63 @@ static void take_gestures(u32 p, u32 ms) {
             keeps.to_write |= 1u << p;
         }
         // Two gestures in one frame: the gain over the Q over the type (a gain on a kind without gain shows greyed).
-        u32 what = eq_readout_pick(gain, kind, clicks);
+        u32 what = eq_readout_pick(gain, (int)clicks, qs != 0 ? 1u : 0u);
         if (what != (u32)EQ_READ_NONE) eq_readout_set(readouts.band[b], what, ms);
         if (++keeps.gesture_lines <= (u32)GESTURES_SAID_MOST)
-            op1f_log(3, LOG_FILE, 2, "eq: %s %u, band %u: press+turn %d, shift+turn %d, clicks %u: kind %u, gain %d, q %u",
-                     place_name(p), place_number(p), b + 1u, kind, gain, clicks, t, (int)g - GAIN_ZERO, q);
+            op1f_log(3, LOG_FILE, 2, "eq: %s %u, band %u: clicks %u, press+turn %d, shift+turn %d: kind %u, gain %d, q %u",
+                     place_name(p), place_number(p), b + 1u, clicks, qs, gain, t, (int)g - GAIN_ZERO, q);
+    }
+}
+
+// The frequency's turns since the last frame, accelerated (eq_turn.h), onto the place whose page is up: the value set with
+// op1f_param_set, so the sound plays it at the next block and the unit's save keeps it. A turn with no place up is let go,
+// but every frame lets each knob's speed leak away. The value moved from is the one this frame function set last, while the
+// base hands back one within 1 of it, so a value the knob's row rounds down cannot hold a slow turn where it is.
+// Once a turn has come to rest (its speed back to 0), a line: its detents, the values moved, the most values a detent, and
+// how long it took. 64 at most.
+enum { FREQ_SAID_MOST = 64 };
+static struct {
+    int last[BANDS];                                     // the value set last, and at which place (PLACES for none)
+    u32 last_at[BANDS];
+    int detents[BANDS], moved[BANDS];                    // the turn being told of: detents in 1024ths, values moved
+    u32 most[BANDS], from_ms[BANDS], active[BANDS];      // the most values a detent, in 256ths
+    u32 lines;
+} freq = { { 0, 0, 0, 0 }, { PLACES, PLACES, PLACES, PLACES }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 },
+           { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 0 };
+
+static void take_frequency(u32 p, u32 ms) {
+    for (u32 b = 0; b < (u32)BANDS; ++b) {
+        int total = freq_turned[b];
+        int d = total - keeps.freq_seen[b];
+        keeps.freq_seen[b] = total;
+        if (p >= (u32)PLACES) d = 0;                     // no place up: the turn is let go
+        EqTurn& t = keeps.turn[b];
+        int moved = eq_turn_step(t, d, ms);
+        if (d != 0) {
+            if (!freq.active[b]) { freq.active[b] = 1; freq.detents[b] = 0; freq.moved[b] = 0; freq.most[b] = 0; freq.from_ms[b] = ms; }
+            freq.detents[b] += d;
+            u32 g = eq_turn_gain(t.speed);
+            if (g > freq.most[b]) freq.most[b] = g;
+        }
+        if (moved != 0 && p < (u32)PLACES) {
+            int v = 0;
+            if (op1f_param_get(&op1f_card_eq, ASK, p, b, &v) == 0) {
+                if (freq.last_at[b] == p && v - freq.last[b] <= 1 && freq.last[b] - v <= 1) v = freq.last[b];
+                int next = (int)held(v + moved, VALUE_LEAST[b], VALUE_MOST[b]);
+                if (next != v && op1f_param_set(&op1f_card_eq, ASK, p, b, next) == 0) {
+                    freq.moved[b] += next - v;
+                    freq.last[b] = next;
+                    freq.last_at[b] = p;
+                }
+            }
+        }
+        if (freq.active[b] && t.speed == 0) {            // the turn has come to rest: tell of it
+            freq.active[b] = 0;
+            if (++freq.lines <= (u32)FREQ_SAID_MOST && p < (u32)PLACES)
+                op1f_log(3, LOG_FILE, 10, "eq: %s %u, band %u: frequency turned %d detents, moved %d values, most %u.%02u a detent, over %u ms",
+                         place_name(p), place_number(p), b + 1u, freq.detents[b] / 1024, freq.moved[b], freq.most[b] >> 8,
+                         ((freq.most[b] & 255u) * 100u) >> 8, ms - freq.from_ms[b]);
+        }
     }
 }
 
@@ -528,7 +589,7 @@ static void paint(void* canvas, u32 where, u32 how, u32 ms) {
         c.readout = eq_readout_live(readouts.band[b], ms);
         int value = 0;
         c.heard = op1f_param_heard(&op1f_card_eq, ASK, where, b, &value) == 0;
-        c.hz = c.heard ? eq_hz_of(held(value, STEP_LEAST[b], STEP_MOST[b])) : 0u;
+        c.hz = c.heard ? eq_hz_of_fine(held(value, VALUE_LEAST[b], VALUE_MOST[b])) : 0u;
     }
     PackSink sink = { canvas };
     eq_paint_page(sink, page);
@@ -611,7 +672,7 @@ extern "C" void eq_frame(const Op1fFrame* now) {
         readouts.where = shown;
     }
     for (u32 b = 0; b < (u32)BANDS; ++b) {
-        u32 turns = freq_turned[b];
+        u32 turns = freq_turns[b];
         if (turns != readouts.freq_seen[b]) {            // the frequency was turned: its corner goes back to it at once
             readouts.freq_seen[b] = turns;
             eq_readout_clear(readouts.band[b]);
@@ -619,6 +680,7 @@ extern "C" void eq_frame(const Op1fFrame* now) {
     }
     take_holds(shown, now->ms);
     take_gestures(shown, now->ms);
+    take_frequency(up && where < (u32)PLACES ? where : (u32)PLACES, now->ms);
     if (shown < (u32)PLACES) {                           // the animals follow the place whose page is up
         EqReactIn in[BANDS];
         for (u32 b = 0; b < (u32)BANDS; ++b) {

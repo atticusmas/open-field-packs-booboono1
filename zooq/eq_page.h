@@ -68,6 +68,22 @@ static inline u32 eq_hz_of(u32 s) {
     return (((20u * EQ_STEP_RATIO[s]) << octave) + 32768u) >> 16;
 }
 
+// 2^(k/96) for k = 0 to 3, in 65536ths: the quarter steps of the knob's values.
+static const u32 EQ_FINE_RATIO[4] = { 65536, 66011, 66489, 66971 };
+
+// The frequency of knob value v in whole Hz, v in quarter steps (4 a step): 20 x 2^(v/96), rounded. A whole step is eq_hz_of's.
+// The quarter's ratio is 1 + r/65536 with r at most 1435, and 20 x 2^(s/24) in 65536ths is below 2^22, so its product with r
+// stays below 2^32.
+static inline u32 eq_hz_of_fine(u32 v) {
+    u32 s = v >> 2, k = v & 3u;
+    if (k == 0u) return eq_hz_of(s);
+    u32 octave = 0;
+    while (s >= 24u && octave < 10u) { s -= 24u; ++octave; }
+    u32 base = 20u * EQ_STEP_RATIO[s];
+    base += (base * (EQ_FINE_RATIO[k] - 65536u)) >> 16;
+    return ((base << octave) + 32768u) >> 16;
+}
+
 // The numeral of a frequency in whole Hz and its unit: below 1,000 Hz the hertz and "HZ"; from 1,000 Hz tenths of a
 // kHz, rounded half up at 50 Hz, the digit and the dot left out when the tenth is 0, and "KHZ". The numeral holds only
 // digits and a dot. The tenths and the kHz are counted by subtraction.

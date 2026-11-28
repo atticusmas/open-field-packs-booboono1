@@ -24,7 +24,7 @@ op1f_card_eq_level:
 .global op1f_card_eq
 .type op1f_card_eq, STT_OBJECT
 op1f_card_eq:
-    .long 0x44524143, 64, 10, 10
+    .long 0x44524143, 64, 10, 11
     .ascii "eq"
     .fill 14, 1, 0
     .long eq_frame
@@ -60,24 +60,24 @@ op1f_card_eq_ask_0:
     .long 4
     .ascii "blue"
     .fill 12, 1, 0
-    .long 14
-    .long 111
     .long 56
+    .long 444
+    .long 224
     .ascii "ochre"
     .fill 11, 1, 0
-    .long 48
-    .long 222
-    .long 111
+    .long 192
+    .long 888
+    .long 444
     .ascii "grey"
     .fill 12, 1, 0
-    .long 48
-    .long 222
-    .long 159
+    .long 192
+    .long 888
+    .long 636
     .ascii "red"
     .fill 13, 1, 0
-    .long 159
-    .long 231
-    .long 207
+    .long 636
+    .long 924
+    .long 828
 .size op1f_card_eq_ask_0, .-op1f_card_eq_ask_0
 .global op1f_card_eq_ask_1
 .type op1f_card_eq_ask_1, STT_OBJECT

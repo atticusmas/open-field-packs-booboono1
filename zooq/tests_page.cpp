@@ -21,6 +21,7 @@
 #pragma clang diagnostic pop
 #include "eq_page.h"
 #include "eq_react.h"
+#include "eq_turn.h"
 
 static int failures = 0;
 
@@ -440,6 +441,94 @@ static void checks_text() {
         if (std::fabs(got - exact) > worst) worst = std::fabs(got - exact);
     }
     check("T.", worst <= 1.0, "eq_hz_of within %.3f Hz of 20 x 2^(s/24) for steps 0 to %d (limit 1)", worst, (int)EQ_STEPS - 1);
+}
+
+// V. The frequency knob (eq_turn.h): a slow turn moves one value a detent, a fast one more, up to EQ_TURN_MOST; a turn the
+// other way is fine at once; and eq_hz_of_fine reads the quarter steps between eq_hz_of's.
+// A turn of `n` detents at `rate` detents a second, frames of `frame_ms`, one direction; the values moved and the most a detent.
+static int turn_run(EqTurn& t, u32& ms, int n, double rate, u32 frame_ms, int dir, int* most = 0) {
+    double owed = 0;
+    int left = n, moved = 0, top = 0;
+    while (left > 0) {
+        ms += frame_ms;
+        owed += rate * frame_ms / 1000.0;
+        int d = (int)owed;
+        if (d > left) d = left;
+        owed -= d;
+        left -= d;
+        int m = eq_turn_step(t, d * EQ_DETENT * dir, ms);
+        moved += m;
+        if (d > 0 && (m < 0 ? -m : m) / d > top) top = (m < 0 ? -m : m) / d;
+    }
+    if (most) *most = top;
+    return moved;
+}
+
+static void turn_rest(EqTurn& t, u32& ms, u32 frame_ms) {   // frames with no turn until the speed has leaked away
+    for (int i = 0; i < 400 && t.speed != 0; ++i) { ms += frame_ms; eq_turn_step(t, 0, ms); }
+}
+
+static void checks_turn() {
+    const u32 FRAMES[3] = { 17, 25, 40 };
+    for (u32 f = 0; f < 3u; ++f) {
+        u32 fm = FRAMES[f], ms = 1000;
+        EqTurn t;
+        eq_turn_clear(t);
+        t.last_ms = ms;
+        // Lone detents, half a second apart: one value each, both ways.
+        int lone = 0;
+        for (int i = 0; i < 20; ++i) { lone += turn_run(t, ms, 1, 1000.0, fm, 1); turn_rest(t, ms, fm); }
+        int back = 0;
+        for (int i = 0; i < 20; ++i) { back += turn_run(t, ms, 1, 1000.0, fm, -1); turn_rest(t, ms, fm); }
+        check("V.", lone == 20 && back == -20, "frames of %u ms: 20 lone detents move %d values, 20 the other way %d (want 20 and -20)", fm, lone, back);
+        // A slow steady turn (5 detents a second, 40 detents): one value a detent.
+        int slow = turn_run(t, ms, 40, 5.0, fm, 1);
+        turn_rest(t, ms, fm);
+        check("V.", slow == 40, "frames of %u ms: 40 detents at 5 a second move %d values (want 40)", fm, slow);
+        // Faster turns move more for the same 40 detents, and the fastest reaches the most a detent.
+        int last = slow, most = 0;
+        bool growing = true;
+        const double RATES[5] = { 12.0, 20.0, 30.0, 45.0, 80.0 };
+        for (int r = 0; r < 5; ++r) {
+            int m = turn_run(t, ms, 40, RATES[r], fm, 1, &most);
+            turn_rest(t, ms, fm);
+            if (m < last) growing = false;
+            last = m;
+        }
+        check("V.", growing && last > 40 * 16, "frames of %u ms: 40 detents move more the faster they turn (80 a second: %d values, more than 640)", fm, last);
+        check("V.", most <= (int)EQ_TURN_MOST && most >= (int)EQ_TURN_MOST - 1, "frames of %u ms: at 80 detents a second a detent moves %d values (most %d)", fm, most, (int)EQ_TURN_MOST);
+        // A fast sweep up, then at once one detent back: the first one back is a single value.
+        turn_run(t, ms, 30, 80.0, fm, 1);
+        ms += fm;
+        int rev = eq_turn_step(t, -EQ_DETENT, ms);
+        check("V.", rev == -1, "frames of %u ms: one detent back right after a fast sweep moves %d (want -1)", fm, rev);
+        turn_rest(t, ms, fm);
+    }
+    // A stalled frame with a great turn: held to the most a detent, no overflow, and the speed held.
+    EqTurn t;
+    eq_turn_clear(t);
+    int huge = eq_turn_step(t, 200 * EQ_DETENT, 5000);
+    check("V.", huge > 0 && huge <= 64 * (int)EQ_TURN_MOST && t.speed <= (u32)EQ_TURN_SPEED_MOST,
+          "200 detents in one frame move %d values (at most %d), speed %u", huge, 64 * (int)EQ_TURN_MOST, t.speed);
+    // The gain never falls as the speed rises, from 1 a detent to the most.
+    bool rising = true;
+    u32 g0 = 0;
+    for (u32 sp = 0; sp <= 70000u; sp += 16u) { u32 g = eq_turn_gain(sp); if (g < g0) rising = false; g0 = g; }
+    check("V.", rising && eq_turn_gain(0) == 256u && eq_turn_gain(EQ_TURN_SLOW) == 256u && eq_turn_gain(70000u) == (u32)EQ_TURN_MOST * 256u,
+          "the values a detent rise with the speed, 1 at rest and to %d, %d at the most", (int)EQ_TURN_SLOW, (int)EQ_TURN_MOST);
+    // eq_hz_of_fine: a whole step is eq_hz_of's; every value of the four bands within 1 Hz of 20 x 2^(v/96), and rising.
+    bool whole = true, up = true;
+    double worst = 0;
+    u32 last_hz = 0;
+    for (u32 v = 14u * 4u; v <= 231u * 4u; ++v) {
+        u32 hz = eq_hz_of_fine(v);
+        if ((v & 3u) == 0u && hz != eq_hz_of(v >> 2)) whole = false;
+        double exact = 20.0 * std::pow(2.0, v / 96.0);
+        if (std::fabs(hz - exact) > worst) worst = std::fabs(hz - exact);
+        if (hz < last_hz) up = false;
+        last_hz = hz;
+    }
+    check("V.", whole && up && worst <= 1.0, "eq_hz_of_fine: whole steps are eq_hz_of's, rising, within %.3f Hz of 20 x 2^(v/96) for 56 to 924 (limit 1)", worst);
 }
 
 static void checks_placement() {
@@ -2559,6 +2648,7 @@ int main(int argc, char** argv) {
     checks_motion();
     checks_states();
     checks_unpack();
+    checks_turn();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,
           "over %d painted scenes every colour is one of the eight of the palette (%d faults) and every pixel outside the painted rectangles is 0 (%d strays)",

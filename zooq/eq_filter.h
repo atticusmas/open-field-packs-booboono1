@@ -437,8 +437,12 @@ enum { EQ_BANDS = 4, EQ_HOLD = 2 * EQ_FULL, EQ_FADE_BLOCKS = 16, EQ_FADE_SHIFT =
 enum { EQ_METER_N = 16, EQ_METER_WINDOW = 16 };
 static_assert((unsigned long long)EQ_FADE_BLOCKS * 64u << EQ_FADE_SHIFT == 1ull << 31, "the fade comes to 1 at its end");
 
-// What a band is set to: its step (0 to EQ_STEPS - 1), its kind, its Q preset (0 to 3) and its gain (0 to 48).
-struct EqSet { u32 step, kind, q, gain; };
+// What a band is set to: its step (0 to EQ_STEPS - 1), its kind, its Q preset (0 to 3) and its gain (0 to 48); and fine, the
+// quarter steps above the step (0 to 3: the knob's values are 1/96 of an octave). Left out, fine is 0.
+struct EqSet { u32 step, kind, q, gain; u32 fine = 0; };
+
+// A band's corner as a position in 256ths of a step (pos 256 x s is step s): its step and its quarter steps.
+static inline u32 eq_set_pos(const EqSet& s) { return (s.step << 8) | ((s.fine & 3u) << 6); }
 
 struct EqBand {
     EqCutState now, old;                                 // the states of the kind that plays, and of the one fading
@@ -515,7 +519,8 @@ static inline void eq_hold(int* x, u32 n) {
 }
 
 static inline EqSet eq_held(EqSet s) {
-    if (s.step >= (u32)EQ_STEPS) s.step = EQ_STEPS - 1;
+    if (s.step >= (u32)EQ_STEPS - 1u) { s.step = EQ_STEPS - 1; s.fine = 0; }
+    s.fine &= 3u;
     if (s.kind >= (u32)EQ_KINDS) s.kind = EQ_OFF;
     if (s.q > 3u) s.q = 3u;
     if (s.gain >= (u32)EQ_GAINS) s.gain = EQ_GAINS - 1;
@@ -640,7 +645,7 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
         for (u32 i = 0; i < (u32)EQ_BANDS; ++i) {
             EqBand& b = e.band[i];
             b.type = set[i].kind;
-            b.pos = set[i].step << 8;
+            b.pos = eq_set_pos(set[i]);
             b.rpos = set[i].q << 8;
             b.gpos = set[i].gain << 8;
         }
@@ -666,7 +671,7 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
     u32 any = 0;
     for (u32 i = 0; i < (u32)EQ_BANDS; ++i) {
         EqBand& b = e.band[i];
-        b.pos = eq_glide(b.pos, set[i].step << 8, 1 << 30);
+        b.pos = eq_glide(b.pos, eq_set_pos(set[i]), 1 << 30);
         b.rpos = eq_glide(b.rpos, set[i].q << 8, EQ_Q_GLIDE_MOST);
         b.gpos = eq_glide(b.gpos, set[i].gain << 8, EQ_GAIN_GLIDE_MOST);
         u32 fading = b.fade < (u32)EQ_FADE_BLOCKS;
