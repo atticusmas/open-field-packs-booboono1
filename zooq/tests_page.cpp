@@ -1103,26 +1103,29 @@ static void checks_q_type_readout() {
 
 // ---------------------------------------------------------------- the animals
 
-// S. end to end. Blue's low shelf at 101 Hz, boosted 12 dB (or left at 0 dB), run by eq_block on a sine of a quarter of full
-// scale; its change of the sound is measured inside eq_block and handed over by eq_meter_hand as the pack's eq_process does;
-// every 17 ms of sound a frame: eq_react_step with the words handed over, and eq_animals_fill (the function the pack's paint()
-// calls) into the animals, painted over the page. Nothing here copies eq.cpp: the pack's glue (decoding its words, the
-// hand-over, the call sites) is only seen on the unit.
+// S. end to end. One band alone: its kind, frequency step and gain set on the filter, run by eq_block on a sine of a quarter of
+// full scale; its change of the sound is measured inside eq_block and handed over by eq_meter_hand as the pack's eq_process
+// does; every 17 ms of sound a frame: eq_react_step with the words handed over, and eq_animals_fill (the function the pack's
+// paint() calls) into the animals, painted over the page. Nothing here copies eq.cpp: the pack's glue (decoding its words, the
+// hand-over, the call sites) is only seen on the unit. With `alone` the other three animals are hidden after the fill, so the
+// masks in the middle of the page are this band's.
 struct EndToEnd {
-    int hand_ms, left_rest_ms, peak_ms, frames, rest_frames, ink_found;
-    u32 first_word, first_strength, most_word, peak_pose;
+    int hand_ms, left_rest_ms, peak_ms, frames, rest_frames, ink_found, outside;
+    u32 first_word, first_strength, most_word, peak_pose, animal_seen;
 };
 
-static void end_to_end(u32 gain, EndToEnd& out) {
+static void end_to_end(u32 band, u32 kind, int step, double hz, u32 gain, int x_lo, int x_hi, bool alone, EndToEnd& out) {
     static Eq e;
-    EqSet set[4] = { { 56, EQ_LSHELF, 1, gain }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 } };
+    EqSet set[4] = { { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 } };
+    set[band].step = (u32)step; set[band].kind = kind; set[band].q = 1; set[band].gain = gain;
     volatile u32 lv[4] = { 0, 0, 0, 0 };
     EqReactAll react;
     eq_react_clear(react);
     out.hand_ms = out.left_rest_ms = out.peak_ms = -1;
-    out.frames = out.rest_frames = out.ink_found = 0;
+    out.frames = out.rest_frames = out.ink_found = out.outside = 0;
     out.first_word = out.first_strength = out.most_word = 0;
     out.peak_pose = 0;
+    out.animal_seen = (u32)EQ_ANIMALS;
     const double rate = 44100.0;
     const u32 blocks = (u32)(1.2 * rate / 64.0);
     u32 next_ms = 1000;
@@ -1131,37 +1134,44 @@ static void end_to_end(u32 gain, EndToEnd& out) {
         int l[64], r[64];
         for (u32 i = 0; i < 64u; ++i) {
             double t = (double)(blk * 64u + i) / rate;
-            l[i] = r[i] = (int)std::lround(0.25 * std::sin(2.0 * M_PI * 101.0 * t) * 2147483648.0);
+            l[i] = r[i] = (int)std::lround(0.25 * std::sin(2.0 * M_PI * hz * t) * 2147483648.0);
         }
         eq_block(e, l, r, 64, set, blk == 0);
         u32 handed = eq_meter_hand(e, lv);
         u32 now = 1000u + (u32)((double)(blk + 1) * 64.0 * 1000.0 / rate);
-        if (handed && out.hand_ms < 0 && lv[0] != 0) {
+        if (handed && out.hand_ms < 0 && lv[band] != 0) {
             out.hand_ms = (int)now;
-            out.first_word = lv[0];
-            out.first_strength = eq_strength(lv[0]);
+            out.first_word = lv[band];
+            out.first_strength = eq_strength(lv[band]);
         }
         while (now >= next_ms) {                         // a frame of the unit's display
             EqReactIn in[4];
-            for (u32 b = 0; b < 4u; ++b) { in[b].word = lv[b]; in[b].kind = b ? (u32)EQ_OFF : (u32)EQ_LSHELF; in[b].gain = gain; in[b].off = 0; }
+            for (u32 b = 0; b < 4u; ++b) { in[b].word = lv[b]; in[b].kind = b == band ? kind : (u32)EQ_OFF; in[b].gain = gain; in[b].off = 0; }
             eq_react_step(react, in, next_ms);
             EqPageIn page = page_at(steps, 0);
-            page.band[0].kind = EQ_LSHELF; page.band[0].q = 1; page.band[0].gain = gain;
+            page.band[band].kind = kind; page.band[band].q = 1; page.band[band].gain = gain;
             static const u32 index[4] = { 0, 0, 0, 0 };
             EqAnimalsIn anim;
             eq_animals_fill(anim, page, index, react, next_ms);
+            if (alone) for (u32 b = 0; b < 4u; ++b) if (b != band) anim.band[b].hidden = 1;
             paint_scene(page, anim);
             ++out.frames;
-            if (lv[0] > out.most_word) out.most_word = lv[0];
-            u32 pose = anim.band[0].pose;
+            if (lv[band] > out.most_word) out.most_word = lv[band];
+            u32 pose = anim.band[band].pose;
+            out.animal_seen = anim.band[band].animal;
             if (pose == (u32)EQ_POSE_REST) ++out.rest_frames;
             else if (out.left_rest_ms < 0) out.left_rest_ms = (int)next_ms;
-            if (pose == (u32)EQ_POSE_LOOP + 3u + 2u && anim.band[0].animal == (u32)EQ_WHALE && out.peak_ms < 0) {   // peak, strength 3
+            if (alone)
+                for (int i = 0; i < sink.count; ++i) {   // every mask in the middle of the page is this animal's
+                    const Call& c = sink.calls[i];
+                    if (!c.is_box && c.x >= 124 && c.x < 368 && (c.x < x_lo || c.x + c.w - 1 > x_hi)) ++out.outside;
+                }
+            if (pose == (u32)EQ_POSE_LOOP + 3u + 2u && out.peak_ms < 0) {   // peak, strength 3
                 out.peak_ms = (int)next_ms;
                 out.peak_pose = pose;
                 for (int i = 0; i < sink.count; ++i) {
                     const Call& c = sink.calls[i];
-                    if (!c.is_box && c.colour == EQ_NUMERAL_INK && c.x >= 140 && c.x + c.w <= 204 && c.y + c.h <= (int)EQ_GROUND_Y) out.ink_found = 1;
+                    if (!c.is_box && c.colour == EQ_NUMERAL_INK && c.x >= x_lo && c.x + c.w - 1 <= x_hi && c.y + c.h <= (int)EQ_GROUND_Y) out.ink_found = 1;
                 }
             }
             next_ms += 17u;
@@ -1171,19 +1181,82 @@ static void end_to_end(u32 gain, EndToEnd& out) {
 
 static void checks_animals() {
     EndToEnd boosted, flat;
-    end_to_end(48, boosted);
-    end_to_end(EQ_GAIN_ZERO, flat);
-    bool ok = boosted.hand_ms > 0 && boosted.first_word > (u32)EQ_T3 && boosted.first_strength == 3u && boosted.left_rest_ms > 0 &&
-              boosted.left_rest_ms - boosted.hand_ms <= 2 * (int)EQ_TICK_MS && boosted.peak_ms > 0 && boosted.ink_found &&
+    end_to_end(0, EQ_LSHELF, 56, 101.0, 48, 140, 204, false, boosted);
+    end_to_end(0, EQ_LSHELF, 56, 101.0, EQ_GAIN_ZERO, 140, 204, false, flat);
+    bool ok = boosted.animal_seen == (u32)EQ_WHALE && boosted.hand_ms > 0 && boosted.first_word > (u32)EQ_T3 && boosted.first_strength == 3u &&
+              boosted.left_rest_ms > 0 && boosted.left_rest_ms - boosted.hand_ms <= 2 * (int)EQ_TICK_MS && boosted.peak_ms > 0 && boosted.ink_found &&
               flat.most_word == 0 && flat.rest_frames == flat.frames && flat.frames > 0 && flat.hand_ms < 0;
     check("S. end to end", ok,
           "+12 dB low shelf, sine 0.25 FS at 101 Hz: first hand-over at %d ms word %u (EQ_T3 %u) strength %u, whale left rest at %d ms, "
           "pose %u (peak, strength 3) at %d ms with ink in x 140 to 204 above row 160: %s; at 0 dB: most word %u, %d of %d frames in rest",
           boosted.hand_ms, boosted.first_word, (u32)EQ_T3, boosted.first_strength, boosted.left_rest_ms, boosted.peak_pose, boosted.peak_ms,
           boosted.ink_found ? "yes" : "no", flat.most_word, flat.rest_frames, flat.frames);
+    // Ochre's bell, step 111 (494 Hz), +12 dB: the roster's tiger, at x 228, out of its rest within two ticks of the first hand-over.
+    EndToEnd tiger, tiger_flat;
+    end_to_end(1, EQ_BELL, 111, 494.0, 48, 196, 260, true, tiger);
+    end_to_end(1, EQ_BELL, 111, 494.0, EQ_GAIN_ZERO, 196, 260, true, tiger_flat);
+    bool tok = tiger.animal_seen == (u32)EQ_TIGER && tiger.hand_ms > 0 && tiger.first_strength == 3u && tiger.left_rest_ms > 0 &&
+               tiger.left_rest_ms - tiger.hand_ms <= 2 * (int)EQ_TICK_MS && tiger.peak_ms > 0 && tiger.ink_found && tiger.outside == 0 &&
+               tiger_flat.rest_frames == tiger_flat.frames && tiger_flat.hand_ms < 0;
+    check("S. end to end, tiger:", tok,
+          "+12 dB bell at 494 Hz on a sine of 0.25 FS: ochre's animal is %s (want tiger), first hand-over at %d ms word %u strength %u, "
+          "out of rest at %d ms, pose %u (peak, strength 3) at %d ms with ink in x 196 to 260: %s, %d masks outside that in the middle of the page; "
+          "at 0 dB %d of %d frames in rest",
+          tiger.animal_seen < (u32)EQ_ANIMALS ? EQ_ANIMAL_NAMES[tiger.animal_seen] : "none", tiger.hand_ms, tiger.first_word, tiger.first_strength,
+          tiger.left_rest_ms, tiger.peak_pose, tiger.peak_ms, tiger.ink_found ? "yes" : "no", tiger.outside, tiger_flat.rest_frames, tiger_flat.frames);
 }
 
-// The whale (generated: eq_animals.h). A box is inclusive at both ends.
+// K. the roster (ANIM-02, D-01, D-02): the animal each kind of each band gets, checked against a rule written here by kind, so the
+// table's order is checked against the order of OFFERS.
+static u32 animal_for_kind(u32 band, u32 kind) {
+    bool hp = kind >= (u32)EQ_HP6 && kind <= (u32)EQ_HP36, lp = kind >= (u32)EQ_LP6 && kind <= (u32)EQ_LP36;
+    switch (band) {
+    case 0: return kind == (u32)EQ_LSHELF ? (u32)EQ_WHALE : hp ? (u32)EQ_ELEPHANT : kind == (u32)EQ_NOTCH ? (u32)EQ_RHINO : (u32)EQ_ANIMALS;
+    case 1: return kind == (u32)EQ_BELL ? (u32)EQ_TIGER : kind == (u32)EQ_NOTCH ? (u32)EQ_ZEBRA : kind == (u32)EQ_BPASS ? (u32)EQ_LION :
+                   kind == (u32)EQ_LSHELF ? (u32)EQ_BEAR : (u32)EQ_ANIMALS;
+    case 2: return kind == (u32)EQ_BELL ? (u32)EQ_RABBIT : kind == (u32)EQ_NOTCH ? (u32)EQ_HEDGEHOG : kind == (u32)EQ_BPASS ? (u32)EQ_CAT :
+                   kind == (u32)EQ_HSHELF ? (u32)EQ_SQUIRREL : (u32)EQ_ANIMALS;
+    default: return kind == (u32)EQ_HSHELF ? (u32)EQ_BIRD : lp ? (u32)EQ_BAT : kind == (u32)EQ_NOTCH ? (u32)EQ_BUTTERFLY : (u32)EQ_ANIMALS;
+    }
+}
+
+static const char* name_of(u32 animal) { return animal < (u32)EQ_ANIMALS ? EQ_ANIMAL_NAMES[animal] : "none"; }
+
+static void checks_roster() {
+    static const char* const BAND[4] = { "blue", "ochre", "grey", "red" };
+    for (u32 b = 0; b < 4u; ++b) {
+        u32 wrong = 0;
+        char names[96] = "";
+        for (u32 k = 0; k < OFFERED[b]; ++k) {
+            u32 want = animal_for_kind(b, OFFERS[b][k]), got = eq_animal_of(b, k);
+            if (got != want || want >= (u32)EQ_ANIMALS) ++wrong;
+            std::snprintf(names + std::strlen(names), sizeof names - std::strlen(names), "%s%s", k ? ", " : "", name_of(got));
+        }
+        check("K.", wrong == 0, "%s's %u kinds in OFFERS' order give %s: %u wrong", BAND[b], (unsigned)OFFERED[b], names, wrong);
+    }
+    check("K.", eq_animal_of(2, 4) == (u32)EQ_RABBIT && eq_animal_of(2, 5) == (u32)EQ_RABBIT && eq_animal_of(1, 4) == (u32)EQ_TIGER &&
+                eq_animal_of(1, 5) == (u32)EQ_TIGER && eq_animal_of(0, 6) == (u32)EQ_WHALE && eq_animal_of(3, 200) == (u32)EQ_BIRD,
+          "a place never offered (grey and ochre 4 and 5, any index above 5) names the band's main animal");
+    check("K.", eq_animal_of(0, 1) == eq_animal_of(0, 2) && eq_animal_of(0, 2) == eq_animal_of(0, 3) && eq_animal_of(0, 3) == eq_animal_of(0, 4) &&
+                eq_animal_of(3, 1) == eq_animal_of(3, 2) && eq_animal_of(3, 2) == eq_animal_of(3, 3) && eq_animal_of(3, 3) == eq_animal_of(3, 4),
+          "the four HP kinds give one animal (%s) and the four LP kinds one (%s), whatever the slope (D-02)", name_of(eq_animal_of(0, 1)), name_of(eq_animal_of(3, 1)));
+    check("K.", eq_animal_of(0, 0) != eq_animal_of(0, 1) && eq_animal_of(3, 0) != eq_animal_of(3, 1) && eq_animal_of(0, 1) == eq_animal_of(0, 2) &&
+                eq_animal_of(3, 1) == eq_animal_of(3, 2),
+          "a step from place 0 to 1 changes blue's and red's animal, a step from 1 to 2 does not");
+    static const u32 index[4] = { 1, 2, 3, 5 };
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    EqPageIn page = page_at(steps, 0);
+    EqReactAll react;
+    eq_react_clear(react);
+    EqAnimalsIn anim;
+    eq_animals_fill(anim, page, index, react, 0);
+    check("K.", anim.band[0].animal == (u32)EQ_ELEPHANT && anim.band[1].animal == (u32)EQ_LION && anim.band[2].animal == (u32)EQ_SQUIRREL &&
+                anim.band[3].animal == (u32)EQ_BUTTERFLY,
+          "eq_animals_fill with the places 1, 2, 3, 5 names the %s, the %s, the %s and the %s (it reads the index, not a kind of its own)",
+          name_of(anim.band[0].animal), name_of(anim.band[1].animal), name_of(anim.band[2].animal), name_of(anim.band[3].animal));
+}
+
+// The generated animals. A box is inclusive at both ends.
 struct Box { int x0, y0, x1, y1; };
 
 static bool sprite_box(unsigned short id, int ax, int ay, Box& b) {
@@ -1196,44 +1269,189 @@ static bool sprite_box(unsigned short id, int ax, int ay, Box& b) {
     return true;
 }
 
+static const EqPose& pose_of(u32 animal, u32 q) { return EQ_ANIMAL_POSES[animal * (u32)EQ_POSES + q]; }
+static bool drawn(u32 animal) { return pose_of(animal, (u32)EQ_POSE_REST).ink != (unsigned short)EQ_SPRITE_NONE; }
+
+// The box of one pose's ink (a pose's dy included) with the animal at its band's spot.
+static bool ink_box(u32 animal, u32 q, Box& b) {
+    const EqPose& p = pose_of(animal, q);
+    return sprite_box(p.ink, EQ_SPOT_X[EQ_ANIMAL_BAND[animal]], EQ_ANIMAL_FOOT_Y[animal] + (int)p.dy, b);
+}
+
+// S. NAME: for every animal whose REST pose has an ink sprite: the checks of ANIM-01 and ANIM-02 that need no more than the table.
+static void checks_drawn() {
+    for (u32 animal = 0; animal < (u32)EQ_ANIMALS; ++animal) {
+        if (!drawn(animal)) continue;
+        char label[24];
+        std::snprintf(label, sizeof label, "S. %s:", EQ_ANIMAL_NAMES[animal]);
+        const u32 band = EQ_ANIMAL_BAND[animal];
+        const int ax = EQ_SPOT_X[band], foot = EQ_ANIMAL_FOOT_Y[animal];
+        int ink_poses = 0, accent_poses = 0, over = 0, outside = 0;
+        for (u32 q = 0; q < (u32)EQ_POSES; ++q) {
+            const EqPose& p = pose_of(animal, q);
+            if (q <= 9u && p.ink != (unsigned short)EQ_SPRITE_NONE) ++ink_poses;
+            if (q <= 9u && p.accent != (unsigned short)EQ_SPRITE_NONE) ++accent_poses;
+            unsigned short ids[3] = { p.ink, p.accent, p.shadow };
+            for (int k = 0; k < 3; ++k) {
+                Box b;
+                if (!sprite_box(ids[k], ax, foot + (int)p.dy, b)) continue;
+                if (k < 2 && b.y1 >= (int)EQ_GROUND_Y) ++over;                    // ink or accent on the dashes' row or under it
+                if (b.x0 < 124 || b.x1 > 367 || b.y0 < 60 || b.y1 > 161) ++outside;   // a shadow may reach row 161
+            }
+        }
+        check(label, ink_poses == 10 && accent_poses >= 1, "REST and poses 1 to 9 each have an ink sprite (%d of 10) and %d of them an accent sprite", ink_poses, accent_poses);
+        Box rest;
+        bool have = ink_box(animal, (u32)EQ_POSE_REST, rest);
+        if (EQ_ANIMAL_BAND[animal] == 3u && have && foot == 108) {
+            check(label, true, "a flier: its anchor row is %d (the bird's height on board O)", foot);
+        } else {
+            check(label, have && rest.y1 == (int)EQ_GROUND_Y - 1 && foot == (int)EQ_GROUND_Y - 1, "the REST ink's lowest row is %d and its anchor row %d (the dashes are on row %d)", have ? rest.y1 : -1, foot, (int)EQ_GROUND_Y);
+        }
+        check(label, over == 0, "no ink or accent of any pose reaches row %d or lower (%d sprites do)", (int)EQ_GROUND_Y, over);
+        check(label, outside == 0, "every mask of every pose lies within x 124 to 367 and y 60 to 161 (%d do not)", outside);
+        u32 main_animal = (u32)EQ_ROSTER[band][0];
+        if (animal != main_animal && drawn(main_animal)) {       // ANIM-02: the band's weight class
+            Box m;
+            ink_box(main_animal, (u32)EQ_POSE_REST, m);
+            int w = rest.x1 - rest.x0 + 1, h = rest.y1 - rest.y0 + 1, mw = m.x1 - m.x0 + 1, mh = m.y1 - m.y0 + 1;
+            bool class_ok = 10 * w >= 6 * mw && 10 * w <= 15 * mw && 10 * h >= 6 * mh && 10 * h <= 15 * mh;
+            check(label, class_ok, "weight class: its REST ink box is %d x %d, its band's %s %d x %d (0.6 to 1.5 times)", w, h, EQ_ANIMAL_NAMES[main_animal], mw, mh);
+        }
+    }
+}
+
+// S. whale: and S. tiger: the parts of a drawing that are one animal's: what changes with the strength (D-09).
 static void checks_whale() {
     const int ax = EQ_SPOT_X[0], foot = EQ_ANIMAL_FOOT_Y[EQ_WHALE];
-    int ink_poses = 0, accent_poses = 0, loops_with_accent = 0, over = 0, outside = 0;
-    for (u32 q = 0; q < (u32)EQ_POSES; ++q) {
-        const EqPose& p = EQ_ANIMAL_POSES[(u32)EQ_WHALE * (u32)EQ_POSES + q];
-        Box b;
-        bool drawn = q <= 9u;
-        if (p.ink != (unsigned short)EQ_SPRITE_NONE) ++ink_poses;
-        if (p.accent != (unsigned short)EQ_SPRITE_NONE) { ++accent_poses; if (q >= 1u) ++loops_with_accent; }
-        unsigned short ids[3] = { p.ink, p.accent, p.shadow };
-        for (int k = 0; k < 3; ++k) {
-            if (!sprite_box(ids[k], ax, foot + (int)p.dy, b)) continue;
-            if (k < 2 && b.y1 >= (int)EQ_GROUND_Y) ++over;                       // ink or accent on the dashes' row or under it
-            if (b.x0 < 128 || b.x1 > 220 || b.y0 < 60 || b.y1 > 159) ++outside;   // the room the whale has
-        }
-        if (drawn && p.ink == (unsigned short)EQ_SPRITE_NONE) ++outside;
-    }
-    check("S. whale:", ink_poses == 10 && accent_poses == 10 && loops_with_accent == 9,
-          "REST and poses 1 to 9 each have an ink sprite (%d of 10) and an accent sprite (%d of 10; the spray for poses 1 to 9: %d)", ink_poses, accent_poses, loops_with_accent);
     Box ink, belly;
-    const EqPose& rest = EQ_ANIMAL_POSES[(u32)EQ_WHALE * (u32)EQ_POSES];
+    const EqPose& rest = pose_of((u32)EQ_WHALE, 0);
     bool have = sprite_box(rest.ink, ax, foot, ink) && sprite_box(rest.accent, ax, foot, belly);
-    check("S. whale:", have && ink.y1 == (int)EQ_GROUND_Y - 1, "the REST ink's lowest row is %d (the dashes are on row %d)", have ? ink.y1 : -1, (int)EQ_GROUND_Y);
     check("S. whale:", have && belly.x0 >= ink.x0 && belly.x1 <= ink.x1 && belly.y0 > ink.y0 && belly.y1 < ink.y1,
           "REST's accent is the belly lines only: its box x %d to %d, y %d to %d, inside the body's ink box x %d to %d, y %d to %d",
           have ? belly.x0 : 0, have ? belly.x1 : 0, have ? belly.y0 : 0, have ? belly.y1 : 0, have ? ink.x0 : 0, have ? ink.x1 : 0, have ? ink.y0 : 0, have ? ink.y1 : 0);
-    check("S. whale:", over == 0, "no ink or accent of any pose reaches row %d or lower (%d sprites do)", (int)EQ_GROUND_Y, over);
-    check("S. whale:", outside == 0, "every mask of every pose lies within x 128 to 220 and y 60 to 159 (%d do not)", outside);
     int top[3] = { 0, 0, 0 };
     bool tall = true;
     for (u32 s = 0; s < 3u; ++s) {                       // PEAK at strength 1 to 3: poses 4, 5, 6
-        const EqPose& p = EQ_ANIMAL_POSES[(u32)EQ_WHALE * (u32)EQ_POSES + 4u + s];
+        const EqPose& p = pose_of((u32)EQ_WHALE, 4u + s);
         Box b;
         if (!sprite_box(p.accent, ax, foot + (int)p.dy, b)) { tall = false; continue; }
         top[s] = b.y0;
     }
     check("S. whale:", tall && top[2] < top[1] && top[1] < top[0],
           "PEAK's spray reaches higher with the strength: its top row is %d, %d, %d at strength 1, 2, 3", top[0], top[1], top[2]);
+}
+
+// One pixel of a sprite's cover as the paint call would get it (8-bit, or the 4-bit form unpacked: a level times 17).
+static int cover_px(unsigned short id, int c, int r) {
+    const EqSprite& sp = EQ_ANIMAL_SPRITES[id];
+    unsigned idx = (unsigned)r * sp.w + (unsigned)c;
+    if (EQ_ANIMAL_COVER_BITS == 8) return EQ_ANIMAL_COVER[sp.at + idx];
+    unsigned char byte = EQ_ANIMAL_COVER[sp.at + idx / 2u];
+    return (idx & 1u ? (byte & 15) : (byte >> 4)) * 17;
+}
+
+// The cover-weighted mean row of a pose's ink in the columns x_lo to x_hi (the page's x), in hundredths of a row: where the body
+// and head are, apart from a tail that goes up.
+static int mean_row(u32 animal, u32 q, int x_lo, int x_hi) {
+    const EqPose& p = pose_of(animal, q);
+    if (p.ink == (unsigned short)EQ_SPRITE_NONE) return -1;
+    const EqSprite& sp = EQ_ANIMAL_SPRITES[p.ink];
+    int ax = EQ_SPOT_X[EQ_ANIMAL_BAND[animal]], ay = EQ_ANIMAL_FOOT_Y[animal] + (int)p.dy;
+    long sum = 0, weight = 0;
+    for (int r = 0; r < (int)sp.h; ++r)
+        for (int c = 0; c < (int)sp.w; ++c) {
+            int x = ax + (int)sp.dx + c;
+            if (x < x_lo || x > x_hi) continue;
+            int v = cover_px(p.ink, c, r);
+            sum += (long)v * (ay + (int)sp.dy + r);
+            weight += v;
+        }
+    return weight ? (int)(sum * 100 / weight) : -1;
+}
+
+static void checks_tiger() {
+    int off_foot = 0;
+    for (u32 q = 0; q <= 9u; ++q) {                      // the feet stay on row 159 in every pose: the body lowers, the legs bend
+        Box b;
+        if (!ink_box((u32)EQ_TIGER, q, b) || b.y1 != (int)EQ_GROUND_Y - 1) ++off_foot;
+    }
+    check("S. tiger:", off_foot == 0, "the ink's lowest row is 159 in every pose of REST and the loop (%d poses are not)", off_foot);
+    int rest = mean_row((u32)EQ_TIGER, 0, 228 - 30, 228 + 10), peak[3], build[3];
+    bool ok = rest > 0;
+    for (u32 s = 0; s < 3u; ++s) {                       // the head and the body (not the tail, which goes up) go down with the crouch
+        peak[s] = mean_row((u32)EQ_TIGER, 4u + s, 228 - 30, 228 + 10);
+        build[s] = mean_row((u32)EQ_TIGER, 1u + s, 228 - 30, 228 + 10);
+        ok = ok && peak[s] > 0 && build[s] > 0;
+    }
+    check("S. tiger:", ok && build[0] > rest && build[1] > build[0] && build[2] > build[1] && peak[0] > build[0] && peak[1] > peak[0] && peak[2] > peak[1] && peak[2] > build[2],
+          "the crouch is deeper with the strength: the mean row of head and body ink is %d.%02d at REST, BUILD %d.%02d %d.%02d %d.%02d, PEAK %d.%02d %d.%02d %d.%02d (strength 1, 2, 3)",
+          rest / 100, rest % 100, build[0] / 100, build[0] % 100, build[1] / 100, build[1] % 100, build[2] / 100, build[2] % 100,
+          peak[0] / 100, peak[0] % 100, peak[1] / 100, peak[1] % 100, peak[2] / 100, peak[2] % 100);
+}
+
+// The pixels an animal's masks cover (a cover of 1 or more), set into one picture's flags: a sink that only notes them.
+struct CoverSink {
+    unsigned char* flags;
+    void mask(int x, int y, int w, int h, const unsigned char* cover, int stride, unsigned) {
+        for (int c = 0; c < w; ++c)
+            for (int r = 0; r < h; ++r) {
+                int px = x + c, py = y + r;
+                if (cover[c + r * stride] && px >= 0 && py >= 0 && px < PIC_W && py < PIC_H) flags[py * PIC_W + px] = 1;
+            }
+    }
+    void box(int, int, int, int, unsigned) {}
+};
+
+static unsigned char band_pixels[4][PIC_W * PIC_H];
+
+// S. scene: the pixels of every pose of every drawn animal of one band, set apart from the other bands'; and none of them on a
+// corner's ink in the widest-readout scene of the A. check (all four corners at their widest readout at once).
+static void checks_scene() {
+    std::memset(band_pixels, 0, sizeof band_pixels);
+    int drawn_count = 0;
+    for (u32 animal = 0; animal < (u32)EQ_ANIMALS; ++animal) {
+        if (!drawn(animal)) continue;
+        ++drawn_count;
+        CoverSink cs = { band_pixels[EQ_ANIMAL_BAND[animal]] };
+        for (u32 q = 0; q < (u32)EQ_POSES; ++q) eq_paint_animal(cs, EQ_ANIMAL_BAND[animal], animal, q, EQ_SPOT_X[EQ_ANIMAL_BAND[animal]], EQ_ANIMAL_FOOT_Y[animal]);
+    }
+    int shared = 0, pairs = 0;
+    for (u32 a = 0; a < 4u; ++a)
+        for (u32 b = a + 1u; b < 4u; ++b) {
+            ++pairs;
+            for (int i = 0; i < PIC_W * PIC_H; ++i) if (band_pixels[a][i] && band_pixels[b][i]) ++shared;
+        }
+    check("S. scene:", shared == 0, "the pixels of every pose of the %d drawn animals: no band's share one with another band's (%d shared, %d pairs of bands)", drawn_count, shared, pairs);
+    // The widest corners: the widest label's kind and the widest numeral's step of each band, as the A. check finds them.
+    int wide_step[4];
+    char text[12];
+    for (u32 b = 0; b < 4u; ++b) {
+        int ww = -1;
+        wide_step[b] = (int)STEP_LEAST[b];
+        for (int s = (int)STEP_LEAST[b]; s <= (int)STEP_MOST[b]; ++s) {
+            const char* t = numeral_of(text, s, b);
+            int wd = eq_ink_right(EQ_FACE_BIG, t) - eq_ink_left(EQ_FACE_BIG, t);
+            if (wd > ww) { ww = wd; wide_step[b] = s; }
+        }
+    }
+    static const u32 K[4] = { EQ_HP36, EQ_BELL, EQ_HSHELF, EQ_LP36 };
+    static unsigned char corner_pixels[PIC_W * PIC_H];
+    std::memset(corner_pixels, 0, sizeof corner_pixels);
+    for (int variant = 0; variant < 2; ++variant) {
+        EqCornerIn in[4];
+        for (u32 o = 0; o < 4u; ++o) {
+            in[o].kind = K[o]; in[o].q = 3; in[o].gain = 0; in[o].off = 0; in[o].heard = 1; in[o].hz = eq_hz_of((u32)wide_step[o]);
+            in[o].readout = (o == 1u || o == 2u) ? (variant ? (u32)EQ_READ_TYPE : (u32)EQ_READ_GAIN) : (u32)EQ_READ_Q;
+        }
+        scene_faults(in);                                // paints the four corners into `sink`
+        for (int i = 0; i < PIC_W * PIC_H; ++i) if (sink.pic[i]) corner_pixels[i] = 1;
+    }
+    int on_ink = 0, corner_total = 0;
+    for (int i = 0; i < PIC_W * PIC_H; ++i) {
+        corner_total += corner_pixels[i];
+        for (u32 b = 0; b < 4u; ++b) if (corner_pixels[i] && band_pixels[b][i]) ++on_ink;
+    }
+    check("S. scene:", on_ink == 0 && corner_total > 0, "no pixel of any pose of any animal is on a corner's ink in the widest-readout scene (%d corner pixels, %d shared)", corner_total, on_ink);
 }
 
 // S. unpack: two cover bytes of 4 bits from every byte, the high half first, a level times 17.
@@ -1258,7 +1476,11 @@ int main(int argc, char** argv) {
     checks_gain_readout();
     checks_q_type_readout();
     checks_animals();
+    checks_roster();
+    checks_drawn();
     checks_whale();
+    checks_tiger();
+    checks_scene();
     checks_unpack();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
     check("P.", scenes_seen > 0 && palette_faults == 0 && stray_pixels == 0,

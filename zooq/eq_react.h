@@ -63,20 +63,30 @@ static inline void eq_react_step(EqReactAll& r, const EqReactIn* in, u32 ms) {
     if ((int)(ms - r.tick_at) >= 0) r.tick_at = ms + (u32)EQ_TICK_MS;
 }
 
+// The roster (D-01, D-02): each band's animal for the kind at each place of the band's list of kinds, in eq.cpp's OFFERS order.
+//   blue   low shelf, HP 6, HP 12, HP 24, HP 36, notch         whale, elephant x 4 (one animal whatever the slope), rhino
+//   ochre  bell, notch, band-pass, low shelf                   tiger, zebra, lion, bear
+//   grey   bell, notch, band-pass, high shelf                  rabbit, hedgehog, cat, squirrel
+//   red    high shelf, LP 6, LP 12, LP 24, LP 36, notch        bird, bat x 4, butterfly
+// Ochre's and grey's places 4 and 5 are never offered: they name the band's main animal, as kind_at falls back to the first kind.
+// An animal that is not drawn yet (eq_animals.h has no ink for it) paints nothing.
+static const unsigned char EQ_ROSTER[4][6] = {
+    { EQ_WHALE, EQ_ELEPHANT, EQ_ELEPHANT, EQ_ELEPHANT, EQ_ELEPHANT, EQ_RHINO },
+    { EQ_TIGER, EQ_ZEBRA, EQ_LION, EQ_BEAR, EQ_TIGER, EQ_TIGER },
+    { EQ_RABBIT, EQ_HEDGEHOG, EQ_CAT, EQ_SQUIRREL, EQ_RABBIT, EQ_RABBIT },
+    { EQ_BIRD, EQ_BAT, EQ_BAT, EQ_BAT, EQ_BAT, EQ_BUTTERFLY } };
+
+static inline u32 eq_animal_of(u32 band, u32 index) { return (u32)EQ_ROSTER[band & 3u][index > 5u ? 0u : index]; }
+
 // What each band's spot shows: its animal, its pose, and whether it is hidden. `page` holds each corner's kind, off bit and
-// readout, `index` each band's place in its list of kinds, `r` the reactions and `ms` the frame's clock; plans after this
-// one use them all (the roster, a band switched off, the bigger animal while the gain shows, the pop of a new animal).
-// For now the blue band shows the whale and the others stand empty. Filled field by field: no struct copy.
+// readout, `index` each band's place in its list of kinds, `r` the reactions and `ms` the frame's clock. Filled field by field:
+// no struct copy.
 static inline void eq_animals_fill(EqAnimalsIn& out, const EqPageIn& page, const u32* index, const EqReactAll& r, u32 ms) {
-    (void)index;
     (void)ms;
     out.effect_off = page.effect_off;
-    out.band[0].animal = (u32)EQ_WHALE;
-    out.band[0].pose = eq_pose_of(r.band[0]);
-    out.band[0].hidden = 0;
-    for (u32 b = 1; b < 4u; ++b) {
-        out.band[b].animal = (u32)EQ_ANIMALS;
-        out.band[b].pose = (u32)EQ_POSE_REST;
-        out.band[b].hidden = 1;
+    for (u32 b = 0; b < 4u; ++b) {
+        out.band[b].animal = eq_animal_of(b, index[b]);
+        out.band[b].pose = eq_pose_of(r.band[b]);
+        out.band[b].hidden = 0;
     }
 }

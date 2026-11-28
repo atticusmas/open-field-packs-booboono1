@@ -58,7 +58,12 @@ ANIMALS = ['whale', 'elephant', 'rhino', 'tiger', 'zebra', 'lion', 'bear', 'rabb
            'bird', 'bat', 'butterfly']
 BAND_OF = [0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3]
 FLIERS = ('bird', 'bat', 'butterfly')
-assert len(ANIMALS) == 14 and len(BAND_OF) == 14
+# The animals whose kind has a gain (the low shelf, the bell and the high shelf of D-01): only these have a BIG pose (D-15), the
+# animal drawn again at BIG_SCALE times its scale while its gain shows. The eight others have none.
+GAIN_ANIMALS = ('whale', 'tiger', 'bear', 'rabbit', 'squirrel', 'bird')
+BIG_SCALE = 1.25
+BIG = 12
+assert len(ANIMALS) == 14 and len(BAND_OF) == 14 and all(a in ANIMALS for a in GAIN_ANIMALS)
 # The poses: 0 rest; 1 to 9 the loop (build, peak, settle, each at strength 1 to 3); 10 squash and 11 overshoot (the pop of
 # a new animal); 12 the animal drawn bigger while its gain shows.
 POSE_NAMES = ['rest', 'build1', 'build2', 'build3', 'peak1', 'peak2', 'peak3', 'settle1', 'settle2', 'settle3', 'squash',
@@ -446,10 +451,62 @@ def whale(pose_no):
     return p
 
 
+def loop_of(pose_no):
+    """(phase, strength) of a loop pose 1 to 9: ('build' | 'peak' | 'settle', 1 to 3); (None, 0) for the rest pose."""
+    if 1 <= pose_no <= 9:
+        return ('build', 'peak', 'settle')[(pose_no - 1) // 3], (pose_no - 1) % 3 + 1
+    return None, 0
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+TIGER_SCALE = 0.62           # board O's scale for the tiger: ochre, a big cat
+TIGER_BODY = 'M-18,-8 C-8,-12 12,-12 20,-6 C24,-2 22,4 18,6 H-18 C-22,2 -22,-4 -18,-8 Z'
+
+
+def tiger(pose_no, k=1.0):
+    """The tiger, our own drawing: facing left, the head at the left. Its action is the crouch (board O): BUILD and SETTLE a
+    half crouch (the body lowered and flattened, the head lowered, the front legs angled), PEAK the full crouch (the body
+    lowered by 9 and flattened to 0.8, the legs splayed, the tail up). The strength is how much of board O's crouch: a third,
+    two thirds, all of it (D-09). The feet stay at design y 17 in every pose: the body lowers, the legs bend."""
+    p = Pose(TIGER_SCALE * k)
+    phase, s = loop_of(pose_no)
+    f = s / 3.0
+    if phase == 'peak':
+        lower, flat, head_dx, head_dy, splay_front, splay_rear, tail = 9 * f, 0.2 * f, -2 * f, 9 * f, 8 * f, 8 * f, f
+    elif phase:
+        lower, flat, head_dx, head_dy, splay_front, splay_rear, tail = 4 * f, 0.1 * f, -1 * f, 4 * f, 4 * f, 0.0, 0.4 * f
+    else:
+        lower = flat = head_dx = head_dy = splay_front = splay_rear = tail = 0.0
+    sy = 1.0 - flat
+    under = 6 * sy + lower                                   # the body's underside, after the crouch
+    for x in (-14, -8):                                      # the legs first: the body's fill takes away what is under it
+        p.path('M%g,%g L%g,17' % (x, under - 1, x - splay_front), 'ink')
+    for x in (10, 16):
+        p.path('M%g,%g L%g,17' % (x, under - 1, x + splay_rear), 'ink')
+    ty = -4 * sy + lower                                     # the tail's root, on the body's rear
+    p.path('M22,%g Q%g,%g %g,%g' % (ty, lerp(34, 38, tail), lerp(-10, -1, tail) + lower * 0.5, lerp(32, 38, tail), lerp(-22, -26, tail)), 'ink')
+    p.push([('translate', 0, lower), ('scale', 1, sy)])
+    p.path(TIGER_BODY, 'ink', fill='black')
+    p.path('M-10,-10 L-8,-3 M-2,-11 L0,-4 M7,-10 L9,-3 M14,-8 L15,-2', 'accent')     # the stripes
+    p.pop()
+    hx, hy = -24 + head_dx, -8 + head_dy
+    p.circle(hx, hy, 8, 'ink', fill='black')
+    p.path('M%g,%g l-1,-7 l6,3 M%g,%g l1,-7 l5,5' % (hx - 4, hy - 7, hx + 5, hy - 7), 'ink')      # the ears
+    p.circle(hx - 2, hy - 1, 1.2)                            # the eye
+    p.path('M%g,%g l3,1' % (hx - 7, hy + 3))                 # the nose
+    p.path('M%g,%g l0,3 M%g,%g l2,2' % (hx - 1, hy - 7, hx + 4, hy - 4), 'accent')     # the forehead's stripes
+    return p
+
+
 # animal -> function(pose number) -> Pose or None (a pose not yet drawn).
 def drawing(animal, pose_no):
     if animal == 'whale' and pose_no <= 9:
         return whale(pose_no)
+    if animal == 'tiger' and pose_no <= 9:
+        return tiger(pose_no)
     return None
 
 
