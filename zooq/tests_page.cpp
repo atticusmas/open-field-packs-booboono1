@@ -1298,12 +1298,42 @@ static bool sprite_box(unsigned short id, int ax, int ay, Box& b) {
 }
 
 static const EqPose& pose_of(u32 animal, u32 q) { return EQ_ANIMAL_POSES[animal * (u32)EQ_POSES + q]; }
+static bool drawn(u32 animal);
+static bool ink_box(u32 animal, u32 q, Box& b);
+
+// Whether the last painted scene holds the mask of `animal`'s ink in pose `q` at its band's spot (its sprite's box, as the paint call gets it).
+static bool ink_painted(u32 animal, u32 q) {
+    Box want;
+    if (!ink_box(animal, q, want)) return false;
+    for (int i = 0; i < sink.count; ++i) {
+        const Call& c = sink.calls[i];
+        if (!c.is_box && c.x == want.x0 && c.y == want.y0 && c.w == want.x1 - want.x0 + 1 && c.h == want.y1 - want.y0 + 1) return true;
+    }
+    return false;
+}
 static bool drawn(u32 animal) { return pose_of(animal, (u32)EQ_POSE_REST).ink != (unsigned short)EQ_SPRITE_NONE; }
 
 // The box of one pose's ink (a pose's dy included) with the animal at its band's spot.
 static bool ink_box(u32 animal, u32 q, Box& b) {
     const EqPose& p = pose_of(animal, q);
     return sprite_box(p.ink, EQ_SPOT_X[EQ_ANIMAL_BAND[animal]], EQ_ANIMAL_FOOT_Y[animal] + (int)p.dy, b);
+}
+
+// K.: what each kind of blue and ochre paints, through eq_animals_fill and the painted page (the roster's animals are drawn here).
+static void checks_roster_painted() {
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    EqReactAll react;
+    eq_react_clear(react);
+    EqAnimalsIn anim;
+    // K.: blue's notch paints the rhino and ochre's notch the zebra, through eq_animals_fill and the painted page.
+    static const u32 NOTCHES[4] = { EQ_NOTCH, EQ_NOTCH, EQ_BELL, EQ_HSHELF };
+    static const u32 notch_index[4] = { 5, 1, 0, 0 };
+    EqPageIn notch_page = page_kinds(NOTCHES, steps, 0);
+    eq_animals_fill(anim, notch_page, notch_index, react, 0);
+    paint_scene(notch_page, anim);
+    check("K.", anim.band[0].animal == (u32)EQ_RHINO && anim.band[1].animal == (u32)EQ_ZEBRA && ink_painted((u32)EQ_RHINO, (u32)EQ_POSE_REST) && ink_painted((u32)EQ_ZEBRA, (u32)EQ_POSE_REST),
+          "blue's notch paints the %s and ochre's notch the %s (each REST ink mask at its place on the painted page: %s, %s)", name_of(anim.band[0].animal), name_of(anim.band[1].animal),
+          ink_painted((u32)EQ_RHINO, (u32)EQ_POSE_REST) ? "yes" : "NO", ink_painted((u32)EQ_ZEBRA, (u32)EQ_POSE_REST) ? "yes" : "NO");
 }
 
 // S. NAME: for every animal whose REST pose has an ink sprite: the checks of ANIM-01 and ANIM-02 that need no more than the table.
@@ -2091,6 +2121,7 @@ int main(int argc, char** argv) {
     checks_animals();
     checks_roster();
     checks_drawn();
+    checks_roster_painted();
     checks_whale();
     checks_tiger();
     checks_rabbit();

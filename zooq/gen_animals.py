@@ -632,6 +632,94 @@ def elephant(pose_no, k=1.0):
     return p
 
 
+RHINO_SCALE = 0.58           # blue, huge: 0.6 to 1.5 times the whale's rest box (ANIM-02)
+RHINO_RAISE = {1: 3.0, 2: 5.0, 3: 7.0}                       # BUILD: how far the front leg is lifted (design units)
+RHINO_DROP_PX = {1: 1.0, 2: 1.0, 3: 2.0}                     # PEAK: how far the body drops with the stamp, pixels (D-09, 1, 1, 2)
+RHINO_PUFFS = [(-23, 15.5), (-28.5, 12.0), (-32, 15.5)]      # the dust at the front foot, 1, 2, 3 puffs by strength
+RHINO_PUFFS_SETTLE = [(-25, 16.0), (-31, 14.0), (-35, 16.0)]
+
+
+def rhino(pose_no, k=1.0):
+    """The rhino, our own drawing in board O's line style: facing left, black fill and an outline, the horn's line and the toes in
+    the band's colour. It stamps (D-03): BUILD a front leg lifted, PEAK the leg down and the body dropped by 1, 1, 2 px with dust
+    puffs in the band's colour at the front foot, SETTLE the dust settling, fainter; the strength is the puffs, 1, 2, 3, and how
+    high the leg was lifted (D-09). The drop is made by the drawing itself (the body lowered, the feet where they are), not by the
+    pose's dy: a pose that sinks would put the feet below row 159."""
+    s = RHINO_SCALE * k
+    p = Pose(s)
+    phase, st = loop_of(pose_no)
+    drop = RHINO_DROP_PX[st] / s if phase == 'peak' else 0.0
+    raised = RHINO_RAISE[st] if phase == 'build' else 0.0
+    for x in (-8, 6, 14):
+        p.shape(rect(x, 8, x + 6, 20), True, 'ink', 'black')
+    if raised:                                                   # the front leg lifted, the foot swung forward
+        p.shape([(-16, 8), (-10, 8), (-12 - raised * 0.5, 20 - raised), (-18 - raised * 0.5, 20 - raised)], True, 'ink', 'black')
+    else:
+        p.shape(rect(-16, 8, -10, 20), True, 'ink', 'black')
+    p.path('M24,-4 L28,9')                                       # the tail
+    p.push([('translate', 0, drop)])
+    p.ellipse(0, 0, 24, 14, 0.0, 'ink', 'black')                 # the body
+    p.circle(-26, -4, 10, 'ink', fill='black')                   # the head
+    p.ellipse(-33, -1, 8, 6, 0.0, 'ink', 'black')                # the snout
+    p.shape([(-37, -4), (-44, -15), (-31, -6)], True, 'ink', 'black')     # the horn
+    p.circle(-22, -12, 3, 'ink', fill='black')                   # the ear
+    p.circle(-27, -6, 1.0)                                       # the eye
+    p.path('M-37,-7 L-41,-12', 'accent')                         # the horn's line
+    p.pop()
+    for x in (-5, 9, 17):                                        # the toes
+        p.path('M%g,16 V18.5' % x, 'accent')
+    p.path('M%g,%g V%g' % (-13 - raised * 0.5, 16 - raised, 18.5 - raised), 'accent')
+    if phase == 'peak':
+        for x, y in RHINO_PUFFS[:st]:
+            p.circle(x, y, 2.4, 'accent')
+    elif phase == 'settle':
+        for x, y in RHINO_PUFFS_SETTLE[:st]:
+            p.circle(x, y, 2.8, 'accent', opacity=0.6)
+    return p
+
+
+ZEBRA_SCALE = 0.62           # ochre, a big cat's class: 0.6 to 1.5 times the tiger's rest box (ANIM-02)
+ZEBRA_KICK = {'build': {1: 4.0, 2: 6.0, 3: 8.0}, 'peak': {1: 20.0, 2: 35.0, 3: 50.0}, 'settle': {1: 8.0, 2: 14.0, 3: 20.0}}   # the hind legs' angle
+ZEBRA_HEAD = {None: (-25.0, 0.0), 'build': (-40.0, 3.0), 'peak': (-35.0, 2.0), 'settle': (-30.0, 1.0)}      # the head's angle and drop
+
+
+def zebra(pose_no, k=1.0):
+    """The zebra, our own drawing in board O's line style: facing left, black fill and an outline, its stripes in the band's colour
+    (seven on the body, four on the head). It kicks (D-03): BUILD the weight forward with the head down, PEAK the hind legs kicked
+    back and up (about 20, 35, 50 degrees for strength 1, 2, 3) with motion lines in the band's colour (1, 2, 3), SETTLE the legs
+    coming down. The front feet stay where they are."""
+    p = Pose(ZEBRA_SCALE * k)
+    phase, st = loop_of(pose_no)
+    angle = ZEBRA_KICK[phase][st] if phase else 0.0
+    head_rot, head_dy = ZEBRA_HEAD[phase]
+    p.path('M20,-3 Q32,-10 30,-21')                              # the tail
+    for x in (-14, -8):                                          # the front legs
+        p.shape(rect(x, 7, x + 4, 17), True, 'ink', 'black')
+    for x in (8, 14):                                            # the hind legs, kicked about the hip
+        p.push([('rotate', -angle, x + 2, 8)])
+        p.shape(rect(x, 7, x + 4, 17), True, 'ink', 'black')
+        p.pop()
+    p.ellipse(0, 0, 20, 9, 0.0, 'ink', 'black')                  # the body
+    for i in range(7):                                           # seven stripes across the body
+        x = -14.0 + i * 14.0 / 3.0
+        h = 9.0 * math.sqrt(1.0 - (x / 20.0) ** 2) - 2.6
+        p.path('M%g,%g L%g,%g' % (x - 0.8, -h, x + 0.8, h), 'accent')
+    p.push([('translate', 0, head_dy), ('rotate', head_rot, -25, -7)])
+    p.ellipse(-25, -7, 9, 6, 0.0, 'ink', 'black')                # the head
+    p.shape([(-23, -11), (-21, -19), (-17, -10)], True, 'ink', 'black')   # the ear
+    p.circle(-28, -9, 0.9)                                       # the eye
+    for x in (-29.5, -26.0, -22.5, -19.0):                       # four stripes on the head
+        h = 6.0 * math.sqrt(1.0 - ((x + 25.0) / 9.0) ** 2) - 2.6
+        p.path('M%g,%g V%g' % (x, -7 - h, -7 + h), 'accent')
+    p.pop()
+    if phase == 'peak':                                          # motion lines behind the hooves, 1, 2, 3 by strength
+        a = math.radians(angle)
+        fx, fy = 11.0 + 10.0 * math.sin(a), 8.0 + 9.0 * math.cos(a)
+        for i in range(st):
+            p.path('M%g,%g h6' % (fx + 4.0, fy - 1.0 - 3.5 * i), 'accent')
+    return p
+
+
 def qbez(p0, c, p1, n=16):
     """n + 1 points along the quadratic curve p0, c, p1."""
     return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * c[0] + t * t * p1[0], (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * c[1] + t * t * p1[1])
@@ -706,6 +794,10 @@ def drawing(animal, pose_no, shift=0):
         return whale(pose_no, k)
     if animal == 'elephant':
         return elephant(pose_no, k)
+    if animal == 'rhino':
+        return rhino(pose_no, k)
+    if animal == 'zebra':
+        return zebra(pose_no, k)
     if animal == 'tiger':
         return tiger(pose_no, k)
     if animal == 'rabbit':
