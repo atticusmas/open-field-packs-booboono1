@@ -1831,6 +1831,7 @@ static void checks_five() {
 // S. hedgehog: (D-03, D-09, D-16): it stands on row 159 in every pose, its spikes grow with the strength and go down again at SETTLE, its
 // body is puffed at BUILD; K.: a gesture step of grey from place 0 to 1 paints the hedgehog where the rabbit was, with the pop at grey's spot.
 static int box_h(u32 animal, u32 q) { Box b; return ink_box(animal, q, b) ? b.y1 - b.y0 + 1 : -1; }
+static int box_w(u32 animal, u32 q) { Box b; return ink_box(animal, q, b) ? b.x1 - b.x0 + 1 : -1; }
 
 static void checks_hedgehog() {
     int off_foot = 0;
@@ -1983,6 +1984,101 @@ static void checks_cat_squirrel() {
     }
 }
 
+// S. bat: and S. butterfly: (D-02, D-03, D-04, D-09): the fliers hang at their anchor row 108, the bat beats deeper and bobs higher with the strength, the
+// butterfly folds its wings further and rises higher; K.: red's six kinds paint the bird, the bat (all four slopes) and the butterfly.
+static void checks_bat_butterfly() {
+    int dy_bat[3], dy_fly[3], h_bat[3], w_fly[3], w_build[3], w_settle[3], top_build[3];
+    for (u32 st = 0; st < 3u; ++st) {
+        dy_bat[st] = (int)pose_of((u32)EQ_BAT, 4u + st).dy;
+        dy_fly[st] = (int)pose_of((u32)EQ_BUTTERFLY, 4u + st).dy;
+        h_bat[st] = box_h((u32)EQ_BAT, 4u + st);
+        w_fly[st] = box_w((u32)EQ_BUTTERFLY, 4u + st);
+        w_build[st] = box_w((u32)EQ_BUTTERFLY, 1u + st);
+        w_settle[st] = box_w((u32)EQ_BUTTERFLY, 7u + st);
+        top_build[st] = top_in((u32)EQ_BAT, 1u + st, EQ_SPOT_X[3] - 28, EQ_SPOT_X[3] - 10);
+    }
+    int still_dy = 0;
+    for (u32 q = 0; q <= 9u; ++q) if (q < 4u || q > 6u) still_dy += (int)pose_of((u32)EQ_BAT, q).dy + (int)pose_of((u32)EQ_BUTTERFLY, q).dy;
+    check("S. bat:", EQ_ANIMAL_FOOT_Y[EQ_BAT] == 108 && EQ_ANIMAL_FOOT_Y[EQ_BUTTERFLY] == 108 && EQ_ANIMAL_BAND[EQ_BAT] == 3u && EQ_ANIMAL_BAND[EQ_BUTTERFLY] == 3u && still_dy == 0,
+          "the bat and the butterfly are red's, anchored at row %d and x %d (the bird's height and spot), and only PEAK has a pose dy", EQ_ANIMAL_FOOT_Y[EQ_BAT], EQ_SPOT_X[3]);
+    check("S. bat:", dy_bat[0] == -2 && dy_bat[1] == -4 && dy_bat[2] == -6 && h_bat[0] < h_bat[1] && h_bat[1] < h_bat[2],
+          "PEAK's beat is deeper and the body higher with the strength: pose dy %d, %d, %d (-2, -4, -6), the wings reach lower against the body: the ink box is %d, %d, %d rows high", dy_bat[0], dy_bat[1], dy_bat[2], h_bat[0], h_bat[1], h_bat[2]);
+    int rest_wing = top_in((u32)EQ_BAT, 0, EQ_SPOT_X[3] - 28, EQ_SPOT_X[3] - 10);
+    check("S. bat:", top_build[0] < rest_wing && top_build[1] <= top_build[0] && top_build[2] <= top_build[1] &&
+                     pose_of((u32)EQ_BAT, 7).ink == pose_of((u32)EQ_BAT, 0).ink && accent_sum((u32)EQ_BAT, 0) > 0,
+          "BUILD's wings are raised above REST's (the left wing's top row %d, %d, %d against %d) and SETTLE's are level, REST's drawing; the ribs are in the accent (cover %d)",
+          top_build[0], top_build[1], top_build[2], rest_wing, accent_sum((u32)EQ_BAT, 0));
+    check("S. butterfly:", dy_fly[0] == -3 && dy_fly[1] == -6 && dy_fly[2] == -9 && w_fly[0] > w_fly[1] && w_fly[1] > w_fly[2] && w_fly[0] < box_w((u32)EQ_BUTTERFLY, 0),
+          "PEAK folds the wings further and rises higher with the strength: pose dy %d, %d, %d (-3, -6, -9), the ink box is %d, %d, %d px wide against %d at REST", dy_fly[0], dy_fly[1], dy_fly[2], w_fly[0], w_fly[1], w_fly[2], box_w((u32)EQ_BUTTERFLY, 0));
+    check("S. butterfly:", w_build[0] < box_w((u32)EQ_BUTTERFLY, 0) && w_build[0] > w_fly[0] && w_build[2] > w_fly[2] && w_settle[0] > w_fly[0] && w_settle[2] > w_fly[2] && w_settle[2] < box_w((u32)EQ_BUTTERFLY, 0) &&
+                          accent_sum((u32)EQ_BUTTERFLY, 0) > 0,
+          "BUILD closes the wings (%d, %d, %d px wide) and SETTLE opens them again (%d, %d, %d), both between REST's %d and PEAK's; the spots are in the accent (cover %d)",
+          w_build[0], w_build[1], w_build[2], w_settle[0], w_settle[1], w_settle[2], box_w((u32)EQ_BUTTERFLY, 0), accent_sum((u32)EQ_BUTTERFLY, 0));
+    // K.: red's six kinds in OFFERS' order paint the bird, the bat (LP 6, 12, 24, 36, one animal) and the butterfly, each REST ink mask at its place on the page
+    static const u32 RED[6] = { EQ_BIRD, EQ_BAT, EQ_BAT, EQ_BAT, EQ_BAT, EQ_BUTTERFLY };
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    int all = 0;
+    char names[96] = "";
+    for (u32 k = 0; k < 6u; ++k) {
+        u32 kinds[4] = { EQ_LSHELF, EQ_BELL, EQ_BELL, OFFERS[3][k] }, idx[4] = { 0, 0, 0, k };
+        EqPageIn page = page_kinds(kinds, steps, 0);
+        EqReactAll react;
+        eq_react_clear(react);
+        EqAnimalsIn anim;
+        eq_animals_fill(anim, page, idx, react, 0);
+        paint_scene(page, anim);
+        if (anim.band[3].animal == RED[k] && ink_painted(RED[k], (u32)EQ_POSE_REST)) ++all;
+        std::snprintf(names + std::strlen(names), sizeof names - std::strlen(names), "%s%s", k ? ", " : "", name_of(anim.band[3].animal));
+    }
+    check("K.", all == 6, "red's high shelf, LP 6, LP 12, LP 24, LP 36 and notch paint the %s (each REST ink mask at its place on the page: %d of 6)", names, all);
+}
+
+// S. roster: and K. the whole roster (D-01, ANIM-02): all 14 animals are drawn, every kind of every band paints one with ink in REST, and the generator's completeness
+// holds in the header: REST, the nine loop poses and the two pops have ink for every animal, BIG for exactly the animals whose kind has a gain (found from
+// OFFERS and eq_has_gain, apart from the generator's list), and each of the ten animals that are not a band's main one is 0.6 to 1.5 times its main animal's rest box.
+static void checks_roster_complete() {
+    int drawn_count = 0, poses_ok = 0, big_count = 0, big_wrong = 0, class_ok = 0, others = 0;
+    char big_names[96] = "";
+    for (u32 animal = 0; animal < (u32)EQ_ANIMALS; ++animal) {
+        if (drawn(animal)) ++drawn_count;
+        bool all_poses = true;
+        for (u32 q = 0; q < (u32)EQ_POSES; ++q) {
+            bool ink = pose_of(animal, q).ink != (unsigned short)EQ_SPRITE_NONE;
+            if (q != (u32)EQ_POSE_BIG && !ink) all_poses = false;
+            if (q == (u32)EQ_POSE_BIG) {
+                if (ink != has_gain_animal(animal)) ++big_wrong;
+                if (ink) { std::snprintf(big_names + std::strlen(big_names), sizeof big_names - std::strlen(big_names), "%s%s", big_count ? ", " : "", name_of(animal)); ++big_count; }
+            }
+        }
+        if (all_poses) ++poses_ok;
+        u32 main_animal = (u32)EQ_ROSTER[EQ_ANIMAL_BAND[animal]][0];
+        if (animal != main_animal) {
+            ++others;
+            Box r, m;
+            if (ink_box(animal, (u32)EQ_POSE_REST, r) && ink_box(main_animal, (u32)EQ_POSE_REST, m)) {
+                int w = r.x1 - r.x0 + 1, h = r.y1 - r.y0 + 1, mw = m.x1 - m.x0 + 1, mh = m.y1 - m.y0 + 1;
+                if (10 * w >= 6 * mw && 10 * w <= 15 * mw && 10 * h >= 6 * mh && 10 * h <= 15 * mh) ++class_ok;
+            }
+        }
+    }
+    check("S. roster:", drawn_count == (int)EQ_ANIMALS && poses_ok == (int)EQ_ANIMALS,
+          "%d of %d animals are drawn and %d of them have ink in REST, the nine loop poses and both pops", drawn_count, (int)EQ_ANIMALS, poses_ok);
+    check("S. roster:", big_wrong == 0 && big_count == 6, "BIG has ink exactly for the %d animals whose kind has a gain: %s (%d wrong)", big_count, big_names, big_wrong);
+    check("S. roster:", others == 10 && class_ok == 10, "each of the %d animals that are not their band's main one is 0.6 to 1.5 times its rest box in width and height (%d are)", others, class_ok);
+    int painted = 0, no_ink = 0;
+    u32 seen = 0;
+    for (u32 b = 0; b < 4u; ++b)
+        for (u32 k = 0; k < OFFERED[b]; ++k) {
+            u32 animal = eq_animal_of(b, k);
+            Box rest;
+            if (animal >= (u32)EQ_ANIMALS || !ink_box(animal, (u32)EQ_POSE_REST, rest)) ++no_ink;
+            else { ++painted; seen |= 1u << animal; }
+        }
+    int distinct = 0;
+    for (u32 a = 0; a < (u32)EQ_ANIMALS; ++a) if (seen & (1u << a)) ++distinct;
+    check("K.", no_ink == 0 && distinct == (int)EQ_ANIMALS, "every kind of every band (%d in all) paints an animal with ink in REST, and together they are all %d animals (%d distinct, %d with no ink)", painted, (int)EQ_ANIMALS, distinct, no_ink);
+}
+
 // The pixels an animal's masks cover (a cover of 1 or more), set into one picture's flags: a sink that only notes them.
 struct CoverSink {
     unsigned char* flags;
@@ -2020,6 +2116,19 @@ static void checks_scene() {
         }
     check("S. scene:", shared == 0, "the pixels of every pose of the %d drawn animals: no band's share one with another band's (%d shared, %d pairs of bands; first at x %d y %d, bands %d and %d)",
           drawn_count, shared, pairs, first_x, first_y, first_a, first_b);
+    // and grey's animals touch neither ochre's nor red's in any pose: no pixel of one is next to a pixel of the other's (the 8 neighbours), so a pixel at least stays between them
+    // (whale and lion, bands 0 and 1, meet at the whale's tail fin since plan 07-04: not this plan's and not looked at here)
+    int touching = 0, touch_x = -1, touch_y = -1, touch_a = -1, touch_b = -1;
+    for (u32 a = 0; a < 4u; ++a)
+        for (u32 b = a + 1u; b < 4u; ++b)
+            for (int y = (a == 2u || b == 2u) ? 1 : PIC_H; y < PIC_H - 1; ++y)
+                for (int x = 1; x < PIC_W - 1; ++x) {
+                    if (!band_pixels[a][y * PIC_W + x]) continue;
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            if (band_pixels[b][(y + dy) * PIC_W + x + dx]) { if (touching++ == 0) { touch_x = x; touch_y = y; touch_a = (int)a; touch_b = (int)b; } }
+                }
+    check("S. scene:", touching == 0, "grey's animals touch neither ochre's nor red's in any pose: %d touching pixel pairs (first at x %d y %d, bands %d and %d)", touching, touch_x, touch_y, touch_a, touch_b);
     // The widest corners: the widest label's kind and the widest numeral's step of each band, as the A. check finds them.
     int wide_step[4];
     char text[12];
@@ -2396,6 +2505,8 @@ int main(int argc, char** argv) {
     checks_five();
     checks_hedgehog();
     checks_cat_squirrel();
+    checks_bat_butterfly();
+    checks_roster_complete();
     checks_scene();
     checks_levels();
     checks_motion();

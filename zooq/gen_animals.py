@@ -65,7 +65,7 @@ BIG_SCALE = 1.25
 BIG = 12
 # The bigger animal grows about its anchor and is then moved sideways by this many pixels, so that two neighbours drawn bigger at
 # once never touch: the whale's tail fin and the tiger's head are a pixel apart at rest and would meet at 1.25 times.
-BIG_DX = {'whale': -2, 'tiger': 2}
+BIG_DX = {'whale': -2, 'tiger': 2, 'squirrel': -3}
 assert len(ANIMALS) == 14 and len(BAND_OF) == 14 and all(a in ANIMALS for a in GAIN_ANIMALS)
 # The poses: 0 rest; 1 to 9 the loop (build, peak, settle, each at strength 1 to 3); 10 squash and 11 overshoot (the pop of
 # a new animal); 12 the animal drawn bigger while its gain shows.
@@ -887,7 +887,7 @@ def cat(pose_no, k=1.0):
     p.shape([(hx + 0.5, hy - 5.0), (hx + 4.0, hy - 10.0), (hx + 5.0, hy - 2.5)], True, 'ink', 'black')
     p.circle(hx + 2.5, hy - 1.0, 0.9)                        # the eye
     p.dot(hx + 5.2, hy + 1.0)                                # the nose
-    p.path('M%g,%g L%g,%g M%g,%g L%g,%g' % (hx + 5.0, hy + 2.0, hx + 9.0, hy + 0.5, hx + 5.0, hy + 3.0, hx + 9.0, hy + 3.5), 'accent')   # whiskers
+    p.path('M%g,%g L%g,%g M%g,%g L%g,%g' % (hx + 5.0, hy + 2.0, hx + 8.0, hy + 1.0, hx + 5.0, hy + 3.0, hx + 8.0, hy + 3.5), 'accent')   # whiskers
     if phase in ('peak', 'settle'):                          # fur ticks along the arched back
         for x in CAT_TICKS[st]:
             y = back(x)
@@ -929,6 +929,59 @@ def squirrel(pose_no, k=1.0):
             r = 27.0 + 3.5 * i
             p.shape(arc(px - r, px + r, py - r, py + r, tip - a + 6.0, tip - a + 22.0), False, 'accent', None, 1.0)
     p.pop()
+    return p
+
+
+BAT_SCALE = 0.76             # red, tiny: 0.6 to 1.5 times the bird's rest box (ANIM-02)
+BAT_BEAT = {'build': {1: 28.0, 2: 32.0, 3: 36.0}, 'peak': {1: -22.0, 2: -32.0, 3: -42.0}, 'settle': {1: 0.0, 2: 0.0, 3: 0.0}}   # the wings' turn about their roots (degrees, up is positive)
+BAT_BOB = {1: -2, 2: -4, 3: -6}                              # the body's rise at PEAK: the pose's dy (px, D-09: a deeper beat is a higher bob)
+BAT_WING = 'M-4,-4 Q-19,-21 -34,-6 Q-30,-2.5 -26.5,-4 Q-26,1 -22,3 Q-21,-0.5 -18,-1 Q-17,3 -12.5,5 Q-11,2 -8,2.5 Q-6,3.5 -4,5 Z'
+
+
+def bat(pose_no, k=1.0):
+    """The bat, our own drawing in board O's line style, a flier anchored at its body's middle, seen from the front: two wings, body, ears
+    and eyes, the wings' ribs in the band's colour. It flaps (D-03): BUILD the wings raised, PEAK the wings beaten down (22, 32, 42
+    degrees for strength 1, 2, 3) with the body bobbing up by the pose's dy (-2, -4, -6 px: D-09), SETTLE the wings level again.
+    The same bat for LP 6, 12, 24 and 36 (D-02)."""
+    p = Pose(BAT_SCALE * k)
+    phase, st = loop_of(pose_no)
+    angle = BAT_BEAT[phase][st] if phase else 0.0
+    for side in (1, -1):                                     # the wings, behind the body: the left one, then its mirror
+        p.push([('scale', side, 1), ('rotate', angle, -4, -1)])
+        p.path(BAT_WING, 'ink', fill='black')
+        p.path('M-5,-1 L-33,-5.5 M-5,-1 L-22,2.5 M-5,-1 L-12.5,4.5', 'accent')     # the ribs
+        p.pop()
+    p.path('M-2.5,6.5 V9.5 M2.5,6.5 V9.5')                   # the feet
+    p.ellipse(0, 0, 5, 7, 0.0, 'ink', 'black')               # the body
+    p.shape([(-4.0, -4.5), (-4.5, -12.0), (-0.5, -6.5)], True, 'ink', 'black')     # the ears
+    p.shape([(0.5, -6.5), (4.5, -12.0), (4.0, -4.5)], True, 'ink', 'black')
+    p.circle(-2, -2, 0.8)                                    # the eyes
+    p.circle(2, -2, 0.8)
+    return p
+
+
+BUTTERFLY_SCALE = 1.0        # red, tiny: 0.6 to 1.5 times the bird's rest box (ANIM-02)
+BUTTERFLY_OPEN = {'build': {1: 0.80, 2: 0.72, 3: 0.64}, 'peak': {1: 0.50, 2: 0.38, 3: 0.26}, 'settle': {1: 0.72, 2: 0.68, 3: 0.62}}   # the wings' width against open (D-09)
+BUTTERFLY_RISE = {1: -3, 2: -6, 3: -9}                       # the body's rise at PEAK: the pose's dy (px, D-09)
+
+
+def butterfly(pose_no, k=1.0):
+    """The butterfly, our own drawing in board O's line style, a flier anchored at its body's middle, seen from above: four wings, a body and
+    two antennae, spots on the wings in the band's colour. It beats its wings (D-03): BUILD the wings closing, PEAK the wings folded up
+    narrow (to 0.50, 0.38, 0.26 of their width for strength 1, 2, 3) with a rise of the pose's dy (-3, -6, -9 px: D-09), SETTLE the wings
+    opening again. The wings are narrowed about the body, their outlines keep their weight."""
+    p = Pose(BUTTERFLY_SCALE * k)
+    phase, st = loop_of(pose_no)
+    sx = BUTTERFLY_OPEN[phase][st] if phase else 1.0
+    p.push([('scale', sx, 1)])
+    for side in (-1, 1):
+        p.ellipse(side * 10.0, -7.0, 10.0, 7.5, -side * 25.0, 'ink', 'black')       # the upper wing
+        p.ellipse(side * 7.0, 7.0, 6.5, 5.0, side * 15.0, 'ink', 'black')           # the lower wing
+        p.circle(side * 12.0, -8.5, 2.4, 'accent', fill='accent')                   # the spots
+        p.circle(side * 8.0, 7.0, 1.7, 'accent', fill='accent')
+    p.pop()
+    p.ellipse(0, 0, 1.8, 9.0, 0.0, 'ink', 'black')           # the body
+    p.path('M-0.5,-8 Q-2,-14 -6,-16 M0.5,-8 Q2,-14 6,-16')   # the antennae
     return p
 
 
@@ -1026,6 +1079,10 @@ def drawing(animal, pose_no, shift=0):
         return rabbit(pose_no, shift, k)
     if animal == 'bird':
         return bird(pose_no, k)
+    if animal == 'bat':
+        return bat(pose_no, k)
+    if animal == 'butterfly':
+        return butterfly(pose_no, k)
     return None
 
 
@@ -1036,6 +1093,10 @@ def pose_dy(animal, pose_no):
         return min(pose_no - 4, WHALE_LIFT)
     if animal == 'rabbit' and 4 <= pose_no <= 6:
         return RABBIT_HOP[pose_no - 3]
+    if animal == 'bat' and 4 <= pose_no <= 6:
+        return BAT_BOB[pose_no - 3]
+    if animal == 'butterfly' and 4 <= pose_no <= 6:
+        return BUTTERFLY_RISE[pose_no - 3]
     return 0
 
 
@@ -1114,6 +1175,14 @@ def main():
                     assert top >= 60, "%s %s: its %s reaches up to row %d, above row 60" % (animal, POSE_NAMES[q], layer, top)
                 drawn[animal] = drawn.get(animal, 0) + 1
             poses[(a, q)] = (ids['ink'], ids['accent'], ids['shadow'], pose_dy(animal, q))
+    # The roster is complete (D-01, D-03, D-15, D-16): every one of the 14 animals has an ink sprite in REST, in the nine poses of its loop and in both
+    # pops, and in the BIG pose exactly when its kind has a gain; no animal and no pose is left undrawn.
+    for a, animal in enumerate(ANIMALS):
+        for q in range(POSES):
+            has = poses[(a, q)][0] != NONE
+            want = (animal in GAIN_ANIMALS) if q == BIG else True
+            assert has == want, "%s: pose %d (%s) %s: the roster is not complete" % (
+                animal, q, POSE_NAMES[q], "has an ink sprite where it should have none" if has else "has no ink sprite")
     total = len(cover)
     print("sprites: %d, cover bytes: %d (limit %d)" % (len(sprites), total, ANIMAL_COVER_LIMIT))
     for animal in ANIMALS:
@@ -1122,7 +1191,7 @@ def main():
     # The budget: the cover so far, and what it comes to for all fourteen at this rate (the animals whose rest pose has ink
     # are the ones drawn). A total or a projection above the limit is refused, before anything is written.
     n_drawn = sum(1 for a in range(len(ANIMALS)) if poses[(a, 0)][0] != NONE)
-    assert n_drawn >= 1
+    assert n_drawn == len(ANIMALS), "the roster is not complete: %d of %d animals have a rest pose with ink" % (n_drawn, len(ANIMALS))
     projected = (total * len(ANIMALS) + n_drawn - 1) // n_drawn
     assert total <= ANIMAL_COVER_LIMIT and projected <= ANIMAL_COVER_LIMIT, \
         ("the cover (%d bytes, projected %d for all %d animals) is above the limit %d: set COVER_BITS = 4 (the cover at 16 levels, "
