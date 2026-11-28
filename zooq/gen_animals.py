@@ -50,7 +50,7 @@ SUPERSAMPLE = 4
 assert 1 <= SUPERSAMPLE <= 8
 ANIMAL_COVER_LIMIT = 160000
 assert 1 <= ANIMAL_COVER_LIMIT <= 200000
-COVER_BITS = 8
+COVER_BITS = 4               # 4 since the four main animals and their BIG poses: at 8 the projection for 14 was 180,863 (limit 160,000)
 assert COVER_BITS in (8, 4)
 
 # The fourteen animals in the order of the ids of the header (D-01), each with its band.
@@ -63,6 +63,9 @@ FLIERS = ('bird', 'bat', 'butterfly')
 GAIN_ANIMALS = ('whale', 'tiger', 'bear', 'rabbit', 'squirrel', 'bird')
 BIG_SCALE = 1.25
 BIG = 12
+# The bigger animal grows about its anchor and is then moved sideways by this many pixels, so that two neighbours drawn bigger at
+# once never touch: the whale's tail fin and the tiger's head are a pixel apart at rest and would meet at 1.25 times.
+BIG_DX = {'whale': -2, 'tiger': 2}
 assert len(ANIMALS) == 14 and len(BAND_OF) == 14 and all(a in ANIMALS for a in GAIN_ANIMALS)
 # The poses: 0 rest; 1 to 9 the loop (build, peak, settle, each at strength 1 to 3); 10 squash and 11 overshoot (the pop of
 # a new animal); 12 the animal drawn bigger while its gain shows.
@@ -435,12 +438,12 @@ def whale_spray(p, phase, strength):
                 p.dot(x, y, 'accent')
 
 
-def whale(pose_no):
+def whale(pose_no, k=1.0):
     """The whale, our own drawing: facing left, the head at the left and the tail fin at the right. The body (black fill,
     outline, mouth and eye) is the same in every pose; the belly lines and the spray are in the band's colour. Design units;
     the anchor is its origin. The spray is drawn first, so the body's fill and outline take away what is under them and the
     ink is the same mask in every pose."""
-    p = Pose(WHALE_SCALE)
+    p = Pose(WHALE_SCALE * k)
     if pose_no >= 1:
         phase = ('build', 'peak', 'settle')[(pose_no - 1) // 3]
         whale_spray(p, phase, (pose_no - 1) % 3 + 1)
@@ -501,12 +504,111 @@ def tiger(pose_no, k=1.0):
     return p
 
 
-# animal -> function(pose number) -> Pose or None (a pose not yet drawn).
-def drawing(animal, pose_no):
-    if animal == 'whale' and pose_no <= 9:
-        return whale(pose_no)
-    if animal == 'tiger' and pose_no <= 9:
-        return tiger(pose_no)
+RABBIT_SCALE = 0.95          # board O's scale for the rabbit: grey, small
+RABBIT_SHADOW_RX = {1: 6, 2: 8, 3: 10}               # the shadow on the line: wider for a higher hop (pixels)
+RABBIT_HOP = {1: -10, 2: -21, 3: -32}                # the pose's dy at PEAK: a higher hop for a louder band (D-09), pixels
+RABBIT_DUST = [(-18, 6), (21, 6), (-24, 2), (27, 2)]  # the dust rings of SETTLE, 2, 3 and 4 of them by strength
+
+
+def rabbit(pose_no, shift=0, k=1.0):
+    """The rabbit, our own drawing: facing left. It hops: BUILD the squash (1.1 x 0.82 about the feet), PEAK in the air as one
+    stretched body shared by the three strengths (the height is the pose's dy), with a shadow on the ground line under it that
+    is wider the higher the hop, SETTLE the squash 1.1 x 0.84 with small dust rings, 2, 3, 4 by strength. `shift` is the
+    design-to-anchor row shift the generator works out from REST, which puts the shadow on the line whatever the hop."""
+    s = RABBIT_SCALE * k
+    p = Pose(s)
+    phase, st = loop_of(pose_no)
+    if phase == 'build':
+        p.push([('translate', 0, 10), ('scale', 1.1, 0.82), ('translate', 0, -10)])
+    elif phase == 'settle':
+        p.push([('translate', 0, 10), ('scale', 1.1, 0.84), ('translate', 0, -10)])
+    elif phase == 'peak':
+        p.push([('rotate', -8, 0, 4), ('scale', 0.92, 1.15)])
+    for cx, rot in ((-9, -8), (-2, 10)):                 # the ears, behind the head
+        p.ellipse(cx, -24, 3, 9, rot, 'ink', 'black')
+    p.ellipse(4, 2, 11, 8, 0.0, 'ink', 'black')          # the body
+    p.circle(15, 0, 3, 'ink', fill='black')              # the tail
+    p.circle(-7, -9, 6, 'ink', fill='black')             # the head
+    p.circle(-9, -10, 1)                                 # the eye
+    if phase == 'peak':                                  # the feet trail behind
+        p.path('M-4,8 L-9,12 M3,9 L-2,13 M9,9 L20,12 M13,6 L25,8')
+    else:
+        p.path('M-4,10 h6 M8,10 h6')
+    for cx, rot in ((-9, -8), (-2, 10)):                 # the ears' inner lines, in the band's colour
+        p.push([('rotate', rot, cx, -24)])
+        p.path('M%g,-29 V-19' % cx, 'accent')
+        p.pop()
+    if phase:
+        p.pop()
+    if phase == 'peak':                                  # the shadow: centred on the line (row 160) whatever the hop
+        p.ellipse(0, (shift + 1 - RABBIT_HOP[st]) / s, RABBIT_SHADOW_RX[st] / s, 1.0 / s, 0.0, 'shadow')
+    if phase == 'settle':
+        for x, y in RABBIT_DUST[:st + 1]:
+            p.circle(x, y, 2.2, 'accent')
+    return p
+
+
+BIRD_SCALE = 0.95            # board O's scale for the bird: red, tiny
+BIRD_NOTES = [(-30, -24), (-40, -14), (-26, -35)]    # the notes, in the order they appear: 1, 2, 3 by strength
+
+
+def bird_note(p, x, y, opacity=1.0):
+    """A note in the band's colour: a filled head, a stem and a flag."""
+    p.circle(x, y, 2.2, 'accent', fill='accent', opacity=opacity)
+    p.path('M%g,%g V%g q4,1 4,5' % (x + 2.2, y, y - 8), 'accent', opacity=opacity)
+
+
+def bird(pose_no, k=1.0):
+    """The bird, our own drawing, a flier anchored at its body's middle: facing left. It tweets: BUILD the beak opening and one
+    small arc; PEAK the wing up, the beak wide, two arcs and the notes (1, 2, 3 by strength); SETTLE the notes drift up, fainter."""
+    p = Pose(BIRD_SCALE * k)
+    phase, st = loop_of(pose_no)
+    p.path('M-2,7 V13 M3,7 V13')                         # the legs
+    p.path('M10,0 L23,-4 M10,3 L23,5')                   # the tail
+    p.ellipse(0, 0, 10, 7, 0.0, 'ink', 'black')          # the body
+    p.circle(-10, -6, 5, 'ink', fill='black')            # the head
+    p.circle(-11, -7, 1)                                 # the eye
+    if phase == 'peak':
+        p.path('M-2,-3 Q3,-15 13,-6 Q4,5 -2,-3', 'accent', fill='accent')     # the wing up
+        p.path('M-15,-8 L-24,-8 L-15,-5 Z', 'accent', fill='accent')          # the beak wide: two parts
+        p.path('M-15,-5 L-24,-2 L-15,-3 Z', 'accent', fill='accent')
+    elif phase == 'build':
+        p.path('M-2,-3 Q6,-9 13,2 Q4,5 -2,-3', 'accent', fill='accent')
+        p.path('M-15,-8 L-22,-8 L-15,-5 Z', 'accent', fill='accent')          # the beak opening
+        p.path('M-15,-5 L-22,-3 L-15,-3 Z', 'accent', fill='accent')
+    else:
+        p.path('M-2,-3 Q6,-9 13,2 Q4,5 -2,-3', 'accent', fill='accent')
+        p.path('M-15,-7 L-23,-5 L-15,-3 Z', 'accent', fill='accent')          # the beak shut
+    if phase == 'build':
+        p.path('M-29,-9 Q-32,-6 -29,-3', 'accent')                            # one small arc
+    elif phase == 'peak':
+        p.path('M-29,-10 Q-33,-5 -29,0 M-33,-12 Q-39,-5 -33,2', 'accent')     # two arcs
+        for x, y in BIRD_NOTES[:st]:
+            bird_note(p, x, y)
+    elif phase == 'settle':
+        for i, (x, y) in enumerate(BIRD_NOTES[:st]):                          # drifting up, fainter
+            bird_note(p, x - 2, y - 4, (0.6, 0.5, 0.5)[i])
+    return p
+
+
+# animal -> function(pose number) -> Pose or None (a pose not yet drawn). `shift` is the REST row shift of a ground animal. The
+# BIG pose (D-15) is the REST pose again at BIG_SCALE times, only for the animals of GAIN_ANIMALS.
+def drawing(animal, pose_no, shift=0):
+    k = 1.0
+    if pose_no == BIG:
+        if animal not in GAIN_ANIMALS:
+            return None
+        k, pose_no = BIG_SCALE, 0
+    if pose_no > 9:
+        return None
+    if animal == 'whale':
+        return whale(pose_no, k)
+    if animal == 'tiger':
+        return tiger(pose_no, k)
+    if animal == 'rabbit':
+        return rabbit(pose_no, shift, k)
+    if animal == 'bird':
+        return bird(pose_no, k)
     return None
 
 
@@ -515,6 +617,8 @@ def pose_dy(animal, pose_no):
     has room, so a whale on the line stays on it)."""
     if animal == 'whale' and 4 <= pose_no <= 6:
         return min(pose_no - 4, WHALE_LIFT)
+    if animal == 'rabbit' and 4 <= pose_no <= 6:
+        return RABBIT_HOP[pose_no - 3]
     return 0
 
 
@@ -533,15 +637,29 @@ def main():
     checked = set()
     for a, animal in enumerate(ANIMALS):
         ground = animal not in FLIERS
-        layers = {}
-        for q in range(POSES):
-            pose = drawing(animal, q)
-            layers[q] = rasterise(pose) if pose else None
+        # The rows a ground animal's REST pose is shifted by, so that its lowest ink row is the one its feet stand on; the shadow of
+        # the rabbit is drawn from it too.
         shift = 0
-        rest = layers[0]
-        if ground and rest and rest['ink']:
-            c0, r0, w, h, rows = rest['ink']
-            shift = r0 + h - 1               # the lowest ink row of the rest pose stands on the ground row
+        rest_pose = drawing(animal, 0)
+        if ground and rest_pose:
+            rest = rasterise(rest_pose)
+            if rest['ink']:
+                c0, r0, w, h, rows = rest['ink']
+                shift = r0 + h - 1
+        layers, shifts = {}, {}
+        for q in range(POSES):
+            pose = drawing(animal, q, shift)
+            layers[q] = rasterise(pose) if pose else None
+            shifts[q] = shift
+            if q == BIG and ground and layers[q] and layers[q]['ink']:
+                c0, r0, w, h, rows = layers[q]['ink']
+                shifts[q] = r0 + h - 1               # the bigger animal's feet are on the same row too
+            if q == BIG and layers[q]:
+                dx = BIG_DX.get(animal, 0)
+                layers[q] = {n: (None if m is None else (m[0] + dx,) + m[1:]) for n, m in layers[q].items()}
+        has_big = layers[BIG] is not None
+        assert has_big == (animal in GAIN_ANIMALS and layers[0] is not None), \
+            "%s: a BIG pose exists exactly for the drawn animals whose kind has a gain" % animal
         lift = WHALE_LIFT if animal == 'whale' else 0
         foot.append(GROUND_ROW - lift if ground else FLY_Y)
         for q in range(POSES):
@@ -553,23 +671,28 @@ def main():
                         continue
                     c0, r0, w, h, rows = m
                     stored = pack(rows)
-                    key = (w, h, tuple(stored))
+                    key = (w, h, c0, r0 - shifts[q], tuple(stored))     # the same bytes at another place are another sprite
                     if key not in sprite_of:
-                        if key not in checked:
+                        if (w, h, tuple(stored)) not in checked:
                             check_pack(rows)
-                            checked.add(key)
+                            checked.add((w, h, tuple(stored)))
                         at = len(cover)
                         cover.extend(stored)
                         comments[at] = "// %s %s %s: %d x %d" % (animal, POSE_NAMES[q], layer, w, h)
                         sprite_of[key] = len(sprites)
-                        sprites.append((at, w, h, c0, r0 - shift))
+                        sprites.append((at, w, h, c0, r0 - shifts[q]))
                         if COVER_BITS == 4:
                             unpack_most = max(unpack_most, (w * h + 1) & ~1)
                     ids[layer] = sprite_of[key]
+                    low = foot[a] + pose_dy(animal, q) + (r0 - shifts[q]) + h - 1
                     if ground and layer != 'shadow':
-                        low = foot[a] + pose_dy(animal, q) + (r0 - shift) + h - 1
                         assert low <= GROUND_ROW, \
                             "%s %s: its %s reaches row %d, past the row the feet stand on" % (animal, POSE_NAMES[q], layer, low)
+                    if layer == 'shadow':
+                        assert foot[a] + pose_dy(animal, q) + (r0 - shifts[q]) >= GROUND_ROW - 1 and low <= GROUND_ROW + 2, \
+                            "%s %s: its shadow is not on the ground line's rows" % (animal, POSE_NAMES[q])
+                    top = foot[a] + pose_dy(animal, q) + (r0 - shifts[q])
+                    assert top >= 60, "%s %s: its %s reaches up to row %d, above row 60" % (animal, POSE_NAMES[q], layer, top)
                 drawn[animal] = drawn.get(animal, 0) + 1
             poses[(a, q)] = (ids['ink'], ids['accent'], ids['shadow'], pose_dy(animal, q))
     total = len(cover)

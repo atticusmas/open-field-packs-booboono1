@@ -288,14 +288,14 @@ static void sheet_of(u32 animal) {
     note_scene();
 }
 
-// The page with the whale in its peak at strength 3 (the board's "sound playing" frame), through eq_animals_fill.
+// The page with the four main animals in one phase of their loop at one strength (phase 0 the board's "silent" frame, phase 2
+// at strength 3 its "sound playing" frame), through eq_animals_fill.
 static void playing_scene(u32 phase, u32 strength) {
     int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
     EqPageIn page = page_at(steps, 0);
     EqReactAll react;
     eq_react_clear(react);
-    react.band[0].phase = phase;
-    react.band[0].strength = strength;
+    for (u32 b = 0; b < 4u; ++b) { react.band[b].phase = phase; react.band[b].strength = strength; }
     static const u32 index[4] = { 0, 0, 0, 0 };
     EqAnimalsIn anim;
     eq_animals_fill(anim, page, index, react, 0);
@@ -1389,6 +1389,81 @@ static void checks_tiger() {
           peak[0] / 100, peak[0] % 100, peak[1] / 100, peak[1] % 100, peak[2] / 100, peak[2] % 100);
 }
 
+static void checks_rabbit() {
+    const int ax = EQ_SPOT_X[2];
+    int dy[3], rx[3], top[3];
+    bool ok = true, rows_ok = true, same_air = true;
+    for (u32 s = 0; s < 3u; ++s) {                       // PEAK at strength 1 to 3: poses 4, 5, 6
+        const EqPose& p = pose_of((u32)EQ_RABBIT, 4u + s);
+        Box sh, ink;
+        if (!sprite_box(p.shadow, ax, EQ_ANIMAL_FOOT_Y[EQ_RABBIT] + (int)p.dy, sh) || !sprite_box(p.ink, ax, EQ_ANIMAL_FOOT_Y[EQ_RABBIT] + (int)p.dy, ink)) { ok = false; continue; }
+        dy[s] = (int)p.dy;
+        rx[s] = sh.x1 - sh.x0 + 1;
+        top[s] = ink.y0;
+        if (sh.y0 < 158 || sh.y1 > 161) rows_ok = false;
+        if (p.ink != pose_of((u32)EQ_RABBIT, 4u).ink) same_air = false;
+    }
+    check("S. rabbit:", ok && dy[0] < 0 && dy[1] < dy[0] && dy[2] < dy[1] && dy[0] >= -12 && dy[0] <= -8 && dy[1] >= -23 && dy[1] <= -19 && dy[2] >= -34 && dy[2] <= -30 && same_air,
+          "PEAK hops higher with the strength: pose dy %d, %d, %d (about -10, -21, -32), one air body shared by the three (%s)", dy[0], dy[1], dy[2], same_air ? "yes" : "no");
+    check("S. rabbit:", ok && rows_ok && rx[0] < rx[1] && rx[1] < rx[2],
+          "PEAK's shadow is on the ground line's rows 158 to 161 only (%s) and wider with the strength: %d, %d, %d px", rows_ok ? "yes" : "NO", rx[0], rx[1], rx[2]);
+    check("S. rabbit:", ok && top[2] >= 60, "the highest ink of the highest hop is row %d (at or below row 60)", top[2]);
+    int dust[3];
+    for (u32 s = 0; s < 3u; ++s) {                       // SETTLE: the accent is the ears' lines and 2, 3, 4 dust rings: more with the strength
+        const EqPose& p = pose_of((u32)EQ_RABBIT, 7u + s);
+        const EqSprite& sp = EQ_ANIMAL_SPRITES[p.accent];
+        int sum = 0;
+        for (int r = 0; r < (int)sp.h; ++r) for (int c = 0; c < (int)sp.w; ++c) sum += cover_px(p.accent, c, r);
+        dust[s] = sum;
+    }
+    check("S. rabbit:", dust[0] < dust[1] && dust[1] < dust[2], "SETTLE's accent (ears' lines and dust rings) has more cover with the strength: %d, %d, %d", dust[0], dust[1], dust[2]);
+}
+
+static void checks_bird() {
+    int cover[3], settle[3];
+    for (u32 s = 0; s < 3u; ++s) {                       // the notes are the strength: the accent of PEAK and of SETTLE holds more with each
+        for (int ph = 0; ph < 2; ++ph) {
+            const EqPose& p = pose_of((u32)EQ_BIRD, (ph ? 7u : 4u) + s);
+            const EqSprite& sp = EQ_ANIMAL_SPRITES[p.accent];
+            int sum = 0;
+            for (int r = 0; r < (int)sp.h; ++r) for (int c = 0; c < (int)sp.w; ++c) sum += cover_px(p.accent, c, r);
+            (ph ? settle : cover)[s] = sum;
+        }
+    }
+    check("S. bird:", cover[0] < cover[1] && cover[1] < cover[2] && settle[0] < settle[1] && settle[1] < settle[2],
+          "more notes with the strength: the accent's cover at PEAK is %d, %d, %d and at SETTLE %d, %d, %d (strength 1, 2, 3)", cover[0], cover[1], cover[2], settle[0], settle[1], settle[2]);
+}
+
+// F. NAME BIG: (D-15): every drawn animal whose kind has a gain has a BIG pose, REST drawn at 1.25 times; the others have none. Which
+// animals have a gain is worked out from the roster and eq_has_gain, apart from the generator's own list.
+static bool has_gain_animal(u32 animal) {
+    for (u32 b = 0; b < 4u; ++b)
+        for (u32 k = 0; k < OFFERED[b]; ++k) if (eq_animal_of(b, k) == animal && eq_has_gain(OFFERS[b][k])) return true;
+    return false;
+}
+
+static void checks_big() {
+    for (u32 animal = 0; animal < (u32)EQ_ANIMALS; ++animal) {
+        if (!drawn(animal)) continue;
+        char label[24];
+        std::snprintf(label, sizeof label, "F. %s BIG:", EQ_ANIMAL_NAMES[animal]);
+        const EqPose& big = pose_of(animal, (u32)EQ_POSE_BIG);
+        if (!has_gain_animal(animal)) {
+            check(label, big.ink == (unsigned short)EQ_SPRITE_NONE && big.accent == (unsigned short)EQ_SPRITE_NONE && big.shadow == (unsigned short)EQ_SPRITE_NONE,
+                  "its kind has no gain: no BIG pose");
+            continue;
+        }
+        Box rest, b;
+        bool have = ink_box(animal, (u32)EQ_POSE_REST, rest) && ink_box(animal, (u32)EQ_POSE_BIG, b);
+        int w = rest.x1 - rest.x0 + 1, bw = b.x1 - b.x0 + 1;
+        bool wide = have && 10 * bw >= 12 * w - 10 && 10 * bw <= 13 * w + 10;
+        bool ground = !flier(animal);
+        check(label, wide && (!ground || b.y1 == (int)EQ_GROUND_Y - 1),
+              "its ink box is %d px wide at BIG, %d at REST (1.2 to 1.3 times, plus or minus 1 px)%s", bw, w,
+              ground ? (b.y1 == (int)EQ_GROUND_Y - 1 ? ", its lowest ink row 159" : ", but its lowest ink row is not 159") : ", a flier at its anchor");
+    }
+}
+
 // The pixels an animal's masks cover (a cover of 1 or more), set into one picture's flags: a sink that only notes them.
 struct CoverSink {
     unsigned char* flags;
@@ -1415,13 +1490,17 @@ static void checks_scene() {
         CoverSink cs = { band_pixels[EQ_ANIMAL_BAND[animal]] };
         for (u32 q = 0; q < (u32)EQ_POSES; ++q) eq_paint_animal(cs, EQ_ANIMAL_BAND[animal], animal, q, EQ_SPOT_X[EQ_ANIMAL_BAND[animal]], EQ_ANIMAL_FOOT_Y[animal]);
     }
-    int shared = 0, pairs = 0;
+    int shared = 0, pairs = 0, first_x = -1, first_y = -1, first_a = -1, first_b = -1;
     for (u32 a = 0; a < 4u; ++a)
         for (u32 b = a + 1u; b < 4u; ++b) {
             ++pairs;
-            for (int i = 0; i < PIC_W * PIC_H; ++i) if (band_pixels[a][i] && band_pixels[b][i]) ++shared;
+            for (int i = 0; i < PIC_W * PIC_H; ++i)
+                if (band_pixels[a][i] && band_pixels[b][i]) {
+                    if (shared++ == 0) { first_x = i % PIC_W; first_y = i / PIC_W; first_a = (int)a; first_b = (int)b; }
+                }
         }
-    check("S. scene:", shared == 0, "the pixels of every pose of the %d drawn animals: no band's share one with another band's (%d shared, %d pairs of bands)", drawn_count, shared, pairs);
+    check("S. scene:", shared == 0, "the pixels of every pose of the %d drawn animals: no band's share one with another band's (%d shared, %d pairs of bands; first at x %d y %d, bands %d and %d)",
+          drawn_count, shared, pairs, first_x, first_y, first_a, first_b);
     // The widest corners: the widest label's kind and the widest numeral's step of each band, as the A. check finds them.
     int wide_step[4];
     char text[12];
@@ -1480,6 +1559,9 @@ int main(int argc, char** argv) {
     checks_drawn();
     checks_whale();
     checks_tiger();
+    checks_rabbit();
+    checks_bird();
+    checks_big();
     checks_scene();
     checks_unpack();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) preview(argv[2]);
