@@ -596,7 +596,7 @@ def bird(pose_no, k=1.0):
 
 
 ELEPHANT_SCALE = 0.6         # blue, huge: 0.6 to 1.5 times the whale's rest box (ANIM-02)
-ELEPHANT_TRUNK_DOWN = ((-34, 1), (-43, 10), (-38, 19))      # the trunk hanging: root, bend, tip (design units)
+ELEPHANT_TRUNK_DOWN = ((-34, 1), (-43, 9), (-38, 16))       # the trunk hanging: root, bend, tip (design units); its tip is above the feet's row
 ELEPHANT_TRUNK_UP = ((-34, -1), (-45, -3), (-41, -26))      # the trunk raised to trumpet
 ELEPHANT_LIFT = {'build': {1: 0.30, 2: 0.40, 3: 0.50}, 'peak': {1: 0.70, 2: 0.85, 3: 1.00}, 'settle': {1: 0.30, 2: 0.40, 3: 0.50}}
 
@@ -720,6 +720,84 @@ def zebra(pose_no, k=1.0):
     return p
 
 
+LION_SCALE = 0.62            # ochre, a big cat's class: 0.6 to 1.5 times the tiger's rest box (ANIM-02)
+LION_RAISE = {'build': 2.0, 'peak': 4.0, 'settle': 2.0}      # the head raised for the roar (design units)
+LION_MOUTH = {'build': 2.0, 'peak': 3.0, 'settle': 2.0}      # the mouth's opening; PEAK adds half a unit a strength
+
+
+def lion(pose_no, k=1.0):
+    """The lion, our own drawing in board O's line style: the tiger's body and legs, a mane (a ring of points) round a smaller
+    head, ears, a tail with its tuft; facing left; the mane's lines and the open mouth in the band's colour. It roars (D-03):
+    BUILD the head raised and the mouth opening, PEAK the mouth wide with roar arcs, SETTLE the arcs fainter; the strength is the
+    arcs, 1, 2, 3, and the mane's lines a little longer (D-09). The feet stay where they are."""
+    p = Pose(LION_SCALE * k)
+    phase, st = loop_of(pose_no)
+    raise_ = LION_RAISE[phase] if phase else 0.0
+    mouth = (LION_MOUTH[phase] + (0.5 * st if phase == 'peak' else 0.0)) if phase else 0.0
+    hx, hy = -22.0, -6.0 - raise_
+    for x in (-14, -8, 10, 16):                                  # the legs
+        p.path('M%g,5 L%g,17' % (x, x))
+    p.path('M22,-4 Q34,-10 32,-22')                              # the tail and its tuft
+    p.circle(32, -24, 2.4, 'ink', fill='black')
+    p.path(TIGER_BODY, 'ink', fill='black')
+    tip = 14.0 + (0.6 * st if phase else 0.0)
+    ring = []
+    for i in range(32):                                          # the mane: 16 points
+        a = math.radians(i * 360.0 / 32.0)
+        r = tip if i % 2 == 0 else 11.5
+        ring.append((hx + r * math.cos(a), hy + r * math.sin(a)))
+    p.shape(ring, True, 'ink', 'black')
+    for i in range(0, 32, 2):                                    # the mane's lines, longer with the strength
+        a = math.radians(i * 360.0 / 32.0)
+        p.path('M%g,%g L%g,%g' % (hx + 11.5 * math.cos(a), hy + 11.5 * math.sin(a), hx + (tip - 1.0) * math.cos(a), hy + (tip - 1.0) * math.sin(a)), 'accent')
+    p.circle(hx, hy, 7, 'ink', fill='black')                     # the head
+    for dx in (-4.0, 3.0):                                       # the ears
+        p.circle(hx + dx, hy - 7, 2.5, 'ink', fill='black')
+    p.circle(hx - 2, hy - 1, 1.0)                                # the eye
+    if mouth:                                                    # the open mouth, a wedge in the band's colour
+        p.shape([(hx - 3, hy + 2), (hx - 7 - mouth * 1.2, hy + 2 - mouth * 0.7), (hx - 7 - mouth * 1.2, hy + 2 + mouth * 1.1)], True, 'accent', 'accent')
+    else:
+        p.path('M%g,%g l3,1' % (hx - 7, hy + 3))                 # the nose
+    if phase in ('peak', 'settle'):
+        for i in range(st):                                      # the roar's arcs, 1, 2, 3
+            r = 3.5 + 3.0 * i                                    # stays clear of the bigger whale's tail fin (x 200)
+            cx, cy = hx - 10.5, hy + 2.0
+            p.shape(arc(cx - r, cx + r, cy - r, cy + r, 150, 210), False, 'accent', None, 1.0 if phase == 'peak' else 0.6)
+    return p
+
+
+BEAR_SCALE = 0.62            # ochre, a big cat's class: 0.6 to 1.5 times the tiger's rest box (ANIM-02)
+BEAR_REAR = {'build': {1: 5.0, 2: 7.0, 3: 9.0}, 'peak': {1: 15.0, 2: 30.0, 3: 45.0}, 'settle': {1: 8.0, 2: 15.0, 3: 22.0}}   # degrees about the hips
+
+
+def bear(pose_no, k=1.0):
+    """The bear, our own drawing in board O's line style: facing left; black fill and an outline, the ears' inner marks and the claws
+    in the band's colour. It rears up (D-03): BUILD the weight back, PEAK up on its hind legs, the body turned by about 15, 30, 45
+    degrees (strength 1, 2, 3), SETTLE coming down. The body is turned about the hips, the hind legs planted: the hind feet stay on
+    their row. It has a gain (a low shelf), so the generator draws its BIG pose too (D-15)."""
+    p = Pose(BEAR_SCALE * k)
+    phase, st = loop_of(pose_no)
+    angle = BEAR_REAR[phase][st] if phase else 0.0
+    for x in (6, 13):                                            # the hind legs, planted
+        p.shape(rect(x, 8, x + 5, 20), True, 'ink', 'black')
+        p.path('M%g,17.5 V19' % (x + 2.5), 'accent')
+    p.push([('rotate', angle, 15, 14)])
+    for x in (-16, -9):                                          # the front legs
+        p.shape(rect(x, 8, x + 5, 20), True, 'ink', 'black')
+        p.path('M%g,17.5 V19' % (x + 2.5), 'accent')
+    p.ellipse(0, 0, 22, 12, 0.0, 'ink', 'black')                 # the body
+    p.circle(21, -2, 3, 'ink', fill='black')                     # the stub of a tail
+    for x in (-26, -19):                                         # the ears, behind the head
+        p.circle(x, -13, 3, 'ink', fill='black')
+    p.circle(-22, -6, 8, 'ink', fill='black')                    # the head
+    p.circle(-25, -7, 1.0)                                       # the eye
+    p.path('M-29,-4 l2,1')                                       # the nose
+    for x in (-26, -19):                                         # the ears' inner marks
+        p.dot(x, -13, 'accent')
+    p.pop()
+    return p
+
+
 def qbez(p0, c, p1, n=16):
     """n + 1 points along the quadratic curve p0, c, p1."""
     return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * c[0] + t * t * p1[0], (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * c[1] + t * t * p1[1])
@@ -798,6 +876,10 @@ def drawing(animal, pose_no, shift=0):
         return rhino(pose_no, k)
     if animal == 'zebra':
         return zebra(pose_no, k)
+    if animal == 'lion':
+        return lion(pose_no, k)
+    if animal == 'bear':
+        return bear(pose_no, k)
     if animal == 'tiger':
         return tiger(pose_no, k)
     if animal == 'rabbit':

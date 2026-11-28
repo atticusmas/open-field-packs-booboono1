@@ -1718,6 +1718,105 @@ static void checks_big() {
     }
 }
 
+// S. elephant:, S. rhino:, S. zebra:, S. lion:, S. bear: the parts of the five drawings that are their own (D-03, D-09): the feet stay on row 159
+// in every pose of the loop, and louder is a bigger move at the same tempo.
+static int accent_sum(u32 animal, u32 q) {
+    const EqPose& p = pose_of(animal, q);
+    if (p.accent == (unsigned short)EQ_SPRITE_NONE) return 0;
+    const EqSprite& sp = EQ_ANIMAL_SPRITES[p.accent];
+    int sum = 0;
+    for (int r = 0; r < (int)sp.h; ++r) for (int c = 0; c < (int)sp.w; ++c) sum += cover_px(p.accent, c, r);
+    return sum;
+}
+
+// The ink's cover in the page's columns x_lo to x_hi and rows y_lo to y_hi (a region of a pose).
+static int ink_in(u32 animal, u32 q, int x_lo, int x_hi, int y_lo, int y_hi) {
+    const EqPose& p = pose_of(animal, q);
+    if (p.ink == (unsigned short)EQ_SPRITE_NONE) return 0;
+    const EqSprite& sp = EQ_ANIMAL_SPRITES[p.ink];
+    int ax = EQ_SPOT_X[EQ_ANIMAL_BAND[animal]], ay = EQ_ANIMAL_FOOT_Y[animal] + (int)p.dy, sum = 0;
+    for (int r = 0; r < (int)sp.h; ++r)
+        for (int c = 0; c < (int)sp.w; ++c) {
+            int x = ax + (int)sp.dx + c, y = ay + (int)sp.dy + r;
+            if (x >= x_lo && x <= x_hi && y >= y_lo && y <= y_hi) sum += cover_px(p.ink, c, r);
+        }
+    return sum;
+}
+
+static int ink_top(u32 animal, u32 q) { Box b; return ink_box(animal, q, b) ? b.y0 : 9999; }
+
+static void checks_five() {
+    static const u32 FIVE[5] = { EQ_ELEPHANT, EQ_RHINO, EQ_ZEBRA, EQ_LION, EQ_BEAR };
+    for (int i = 0; i < 5; ++i) {
+        int off_foot = 0;
+        for (u32 q = 0; q <= 9u; ++q) { Box b; if (!ink_box(FIVE[i], q, b) || b.y1 != (int)EQ_GROUND_Y - 1) ++off_foot; }
+        check("S. five:", off_foot == 0, "the %s's ink stands on row 159 in REST and all nine poses of the loop (%d are not)", name_of(FIVE[i]), off_foot);
+    }
+    int top[3], arcs[3], arcs_settle[3];
+    for (u32 st = 0; st < 3u; ++st) { top[st] = ink_top((u32)EQ_ELEPHANT, 4u + st); arcs[st] = accent_sum((u32)EQ_ELEPHANT, 4u + st); arcs_settle[st] = accent_sum((u32)EQ_ELEPHANT, 7u + st); }
+    check("S. elephant:", top[2] < top[1] && top[1] < top[0] && ink_top((u32)EQ_ELEPHANT, 6) < ink_top((u32)EQ_ELEPHANT, 3) && arcs[0] < arcs[1] && arcs[1] < arcs[2] && arcs_settle[0] < arcs_settle[1] && arcs_settle[1] < arcs_settle[2],
+          "the trunk goes higher with the strength: the ink's top row at PEAK is %d, %d, %d (strength 3 above BUILD's %d), the arcs' cover %d, %d, %d at PEAK and %d, %d, %d at SETTLE (1, 2, 3)",
+          top[0], top[1], top[2], ink_top((u32)EQ_ELEPHANT, 3), arcs[0], arcs[1], arcs[2], arcs_settle[0], arcs_settle[1], arcs_settle[2]);
+    int puff[3], puff_settle[3], base = accent_sum((u32)EQ_RHINO, 0);
+    for (u32 st = 0; st < 3u; ++st) { puff[st] = accent_sum((u32)EQ_RHINO, 4u + st); puff_settle[st] = accent_sum((u32)EQ_RHINO, 7u + st); }
+    check("S. rhino:", puff[0] > base && puff[0] < puff[1] && puff[1] < puff[2] && puff_settle[0] < puff_settle[1] && puff_settle[1] < puff_settle[2],
+          "the stamp raises more dust with the strength: the accent's cover is %d at REST, %d, %d, %d at PEAK (1, 2, 3 puffs) and %d, %d, %d at SETTLE", base, puff[0], puff[1], puff[2], puff_settle[0], puff_settle[1], puff_settle[2]);
+    int raised[3];
+    for (u32 st = 0; st < 3u; ++st) raised[st] = ink_in((u32)EQ_RHINO, 1u + st, 172 - 14, 172 - 6, 150, 159);     // the front leg's place at BUILD
+    check("S. rhino:", raised[0] > raised[1] && raised[1] > raised[2], "the front leg is lifted higher with the strength: the ink's cover under its body is %d, %d, %d at BUILD (1, 2, 3)", raised[0], raised[1], raised[2]);
+    int kicks[3], legs[4], hind = 0;
+    legs[0] = ink_in((u32)EQ_ZEBRA, 0, 228 + 5, 228 + 12, 154, 159);
+    for (u32 st = 0; st < 3u; ++st) { kicks[st] = accent_sum((u32)EQ_ZEBRA, 4u + st); legs[1 + st] = ink_in((u32)EQ_ZEBRA, 4u + st, 228 + 5, 228 + 12, 154, 159); }
+    hind = legs[0] > legs[1] && legs[1] > legs[2] && legs[2] > legs[3];
+    check("S. zebra:", hind && kicks[0] < kicks[1] && kicks[1] < kicks[2],
+          "the hind legs leave the ground more with the strength: their ink on the bottom rows is %d at REST and %d, %d, %d at PEAK (about 20, 35, 50 degrees), the motion lines' cover %d, %d, %d (1, 2, 3)",
+          legs[0], legs[1], legs[2], legs[3], kicks[0], kicks[1], kicks[2]);
+    int roar[3], roar_settle[3], mane[3];
+    for (u32 st = 0; st < 3u; ++st) { roar[st] = accent_sum((u32)EQ_LION, 4u + st); roar_settle[st] = accent_sum((u32)EQ_LION, 7u + st); mane[st] = accent_sum((u32)EQ_LION, 1u + st); }
+    check("S. lion:", roar[0] < roar[1] && roar[1] < roar[2] && roar_settle[0] < roar_settle[1] && roar_settle[1] < roar_settle[2] && mane[0] < mane[1] && mane[1] < mane[2],
+          "the roar is bigger with the strength: the accent's cover (mane, mouth, arcs) is %d, %d, %d at PEAK and %d, %d, %d at SETTLE, %d, %d, %d at BUILD (1, 2, 3)",
+          roar[0], roar[1], roar[2], roar_settle[0], roar_settle[1], roar_settle[2], mane[0], mane[1], mane[2]);
+    int rear[4];
+    rear[0] = mean_row((u32)EQ_BEAR, 0, 124, 367);
+    for (u32 st = 0; st < 3u; ++st) rear[1 + st] = mean_row((u32)EQ_BEAR, 4u + st, 124, 367);
+    check("S. bear:", rear[1] > 0 && rear[0] > rear[1] && rear[1] > rear[2] && rear[2] > rear[3],
+          "the bear rears higher with the strength: the mean row of its ink is %d.%02d at REST and %d.%02d, %d.%02d, %d.%02d at PEAK (about 15, 30, 45 degrees)",
+          rear[0] / 100, rear[0] % 100, rear[1] / 100, rear[1] % 100, rear[2] / 100, rear[2] % 100, rear[3] / 100, rear[3] % 100);
+    // K.: ochre's four kinds paint the tiger, zebra, lion and bear in turn through eq_animals_fill, and a gain readout on ochre's band-pass
+    // (a kind without gain) paints the lion at its loop pose, not BIG.
+    static const u32 OCHRE[4] = { EQ_TIGER, EQ_ZEBRA, EQ_LION, EQ_BEAR };
+    static const u32 OCHRE_KIND[4] = { EQ_BELL, EQ_NOTCH, EQ_BPASS, EQ_LSHELF };
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    int all = 0;
+    char names[64] = "";
+    for (u32 k = 0; k < 4u; ++k) {
+        u32 kinds[4] = { EQ_LSHELF, OCHRE_KIND[k], EQ_BELL, EQ_HSHELF }, idx[4] = { 0, k, 0, 0 };
+        EqPageIn page = page_kinds(kinds, steps, 0);
+        EqReactAll react;
+        eq_react_clear(react);
+        EqAnimalsIn anim;
+        eq_animals_fill(anim, page, idx, react, 0);
+        paint_scene(page, anim);
+        if (anim.band[1].animal == OCHRE[k] && ink_painted(OCHRE[k], (u32)EQ_POSE_REST)) ++all;
+        std::snprintf(names + std::strlen(names), sizeof names - std::strlen(names), "%s%s", k ? ", " : "", name_of(anim.band[1].animal));
+    }
+    check("K.", all == 4, "ochre's bell, notch, band-pass and low shelf paint the %s (each REST ink mask at its place on the page: %d of 4)", names, all);
+    {
+        u32 kinds[4] = { EQ_LSHELF, EQ_BPASS, EQ_BELL, EQ_HSHELF }, idx[4] = { 0, 2, 0, 0 };
+        EqPageIn page = page_kinds(kinds, steps, 0);
+        page.band[1].readout = EQ_READ_GAIN;
+        EqReactAll react;
+        eq_react_clear(react);
+        react.band[1].phase = 2;
+        react.band[1].strength = 2;
+        EqAnimalsIn anim;
+        eq_animals_fill(anim, page, idx, react, 3000);
+        paint_scene(page, anim);
+        check("K.", anim.band[1].animal == (u32)EQ_LION && anim.band[1].pose == eq_pose_of(react.band[1]) && anim.band[1].pose != (u32)EQ_POSE_BIG && ink_painted((u32)EQ_LION, anim.band[1].pose),
+              "a gain readout on ochre's band-pass paints the %s at its loop pose %u (its ink painted), not BIG", name_of(anim.band[1].animal), anim.band[1].pose);
+    }
+}
+
 // The pixels an animal's masks cover (a cover of 1 or more), set into one picture's flags: a sink that only notes them.
 struct CoverSink {
     unsigned char* flags;
@@ -2128,6 +2227,7 @@ int main(int argc, char** argv) {
     checks_bird();
     checks_big();
     checks_pop();
+    checks_five();
     checks_scene();
     checks_levels();
     checks_motion();
