@@ -1232,6 +1232,17 @@ static void checks_animals() {
           "strength %u, out of rest at %d ms (%d ms later, at most %d), pose %u (a peak) at %d ms with ink in x 140 to 204 above row 160: %s, %d masks outside x 140 to 204 in the middle of the page",
           ele.animal_seen < (u32)EQ_ANIMALS ? EQ_ANIMAL_NAMES[ele.animal_seen] : "none", ele.hand_ms, ele.first_word, ele.first_strength, ele.left_rest_ms,
           ele.left_rest_ms - ele.hand_ms, 2 * (int)EQ_TICK_MS, ele.any_peak_pose, ele.any_peak_ms, ele.any_ink ? "yes" : "no", ele.outside);
+    // Grey's press+turn from BELL to NOTCH (place 1), step 159 (1.98 kHz), a sine of 0.25 FS at that step's frequency: the notch removes it
+    // (D-06: a notch moves with what it removes). The hedgehog arrives with the pop, then bristles at x 282.
+    EndToEnd hog;
+    end_to_end(2, EQ_NOTCH, 159, (double)eq_hz_of(159), EQ_GAIN_ZERO, 250, 314, true, hog, 1);
+    bool hok = hog.animal_seen == (u32)EQ_HEDGEHOG && hog.hand_ms > 0 && hog.left_rest_ms > 0 &&
+               hog.left_rest_ms - hog.hand_ms <= 2 * (int)EQ_TICK_MS && hog.any_peak_ms > 0 && hog.any_ink && hog.outside == 0;
+    check("S. end to end, hedgehog:", hok,
+          "press+turn from BELL to NOTCH, step 159 (%u Hz), a sine of 0.25 FS at that frequency: grey's animal is %s (want hedgehog), first hand-over at %d ms word %u "
+          "strength %u, out of rest at %d ms (%d ms later, at most %d), pose %u (a peak) at %d ms with ink in x 250 to 314 above row 160: %s, %d masks outside x 250 to 314 in the middle of the page",
+          eq_hz_of(159), hog.animal_seen < (u32)EQ_ANIMALS ? EQ_ANIMAL_NAMES[hog.animal_seen] : "none", hog.hand_ms, hog.first_word, hog.first_strength, hog.left_rest_ms,
+          hog.left_rest_ms - hog.hand_ms, 2 * (int)EQ_TICK_MS, hog.any_peak_pose, hog.any_peak_ms, hog.any_ink ? "yes" : "no", hog.outside);
 }
 
 // K. the roster (ANIM-02, D-01, D-02): the animal each kind of each band gets, checked against a rule written here by kind, so the
@@ -1817,6 +1828,59 @@ static void checks_five() {
     }
 }
 
+// S. hedgehog: (D-03, D-09, D-16): it stands on row 159 in every pose, its spikes grow with the strength and go down again at SETTLE, its
+// body is puffed at BUILD; K.: a gesture step of grey from place 0 to 1 paints the hedgehog where the rabbit was, with the pop at grey's spot.
+static int box_h(u32 animal, u32 q) { Box b; return ink_box(animal, q, b) ? b.y1 - b.y0 + 1 : -1; }
+
+static void checks_hedgehog() {
+    int off_foot = 0;
+    for (u32 q = 0; q <= 9u; ++q) { Box b; if (!ink_box((u32)EQ_HEDGEHOG, q, b) || b.y1 != (int)EQ_GROUND_Y - 1) ++off_foot; }
+    check("S. hedgehog:", off_foot == 0, "the ink's lowest row is 159 in REST and all nine poses of the loop (%d are not)", off_foot);
+    int top[3], tips[3], settle_top[3];
+    for (u32 st = 0; st < 3u; ++st) { top[st] = ink_top((u32)EQ_HEDGEHOG, 4u + st); tips[st] = accent_sum((u32)EQ_HEDGEHOG, 4u + st); settle_top[st] = ink_top((u32)EQ_HEDGEHOG, 7u + st); }
+    int rest_top = ink_top((u32)EQ_HEDGEHOG, 0), rest_tips = accent_sum((u32)EQ_HEDGEHOG, 0);
+    check("S. hedgehog:", top[2] < top[1] && top[1] < top[0] && top[0] < rest_top && rest_tips < tips[0] && tips[0] < tips[1] && tips[1] < tips[2],
+          "the spikes are longer with the strength: the ink's top row is %d at REST and %d, %d, %d at PEAK, the tips' cover %d at REST and %d, %d, %d (strength 1, 2, 3)",
+          rest_top, top[0], top[1], top[2], rest_tips, tips[0], tips[1], tips[2]);
+    check("S. hedgehog:", settle_top[0] > top[0] && settle_top[1] > top[1] && settle_top[2] > top[2],
+          "SETTLE's spikes are lower than PEAK's at each strength: the top row %d, %d, %d against %d, %d, %d", settle_top[0], settle_top[1], settle_top[2], top[0], top[1], top[2]);
+    check("S. hedgehog:", box_h((u32)EQ_HEDGEHOG, 1) > box_h((u32)EQ_HEDGEHOG, 0) && ink_in((u32)EQ_HEDGEHOG, 1, 282 - 14, 282 + 18, 120, 159) > ink_in((u32)EQ_HEDGEHOG, 0, 282 - 14, 282 + 18, 120, 159),
+          "BUILD puffs the body: the ink box is %d rows high against REST's %d, the body's ink cover %d against %d", box_h((u32)EQ_HEDGEHOG, 1), box_h((u32)EQ_HEDGEHOG, 0),
+          ink_in((u32)EQ_HEDGEHOG, 1, 282 - 14, 282 + 18, 120, 159), ink_in((u32)EQ_HEDGEHOG, 0, 282 - 14, 282 + 18, 120, 159));
+    // K.: grey's notch at place 1 paints the hedgehog where the rabbit was; one press+turn step from place 0 gives the squash, then the overshoot.
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    static const u32 NOTCH_GREY[4] = { EQ_LSHELF, EQ_BELL, EQ_NOTCH, EQ_HSHELF };
+    EqPageIn page = page_kinds(NOTCH_GREY, steps, 0);
+    u32 before[4] = { 0, 0, 0, 0 }, after[4] = { 0, 0, 1, 0 };
+    EqReactAll react;
+    eq_react_clear(react);
+    EqAnimalsIn anim;
+    eq_animals_fill(anim, page, before, react, 4000);
+    u32 rabbit_pose = anim.band[2].pose, rabbit_animal = anim.band[2].animal;
+    paint_scene(page, anim);
+    bool rabbit_there = rabbit_animal == (u32)EQ_RABBIT && ink_painted((u32)EQ_RABBIT, rabbit_pose);
+    eq_react_kind(react, 2, 0, 4000, 0);
+    eq_react_turn(react, 2, 0, 1, 1, 5000);
+    eq_animals_fill(anim, page, after, react, 5000);
+    paint_scene(page, anim);
+    u32 squash_pose = anim.band[2].pose, squash_animal = anim.band[2].animal;
+    bool squash_there = ink_painted((u32)EQ_HEDGEHOG, squash_pose);
+    eq_animals_fill(anim, page, after, react, 5070);
+    paint_scene(page, anim);
+    u32 over_pose = anim.band[2].pose;
+    bool over_there = ink_painted((u32)EQ_HEDGEHOG, over_pose);
+    check("K.", rabbit_there && squash_animal == (u32)EQ_HEDGEHOG && squash_pose == (u32)EQ_POSE_POP && squash_there && over_pose == (u32)EQ_POSE_POP + 1u && over_there,
+          "a press+turn step of grey from place 0 to 1 (was 0, index 1, turns 1): the %s at REST before it (ink painted: %s), then the %s's squash (pose %u) at 0 ms and overshoot (pose %u) at 70 ms, each ink mask at grey's spot",
+          name_of(rabbit_animal), rabbit_there ? "yes" : "NO", name_of(squash_animal), squash_pose, over_pose);
+    // grey's place 1 with no gesture paints the hedgehog at REST at once (a load or a hold: no pop)
+    EqReactAll quiet;
+    eq_react_clear(quiet);
+    eq_animals_fill(anim, page, after, quiet, 6000);
+    paint_scene(page, anim);
+    check("K.", anim.band[2].animal == (u32)EQ_HEDGEHOG && anim.band[2].pose == (u32)EQ_POSE_REST && ink_painted((u32)EQ_HEDGEHOG, (u32)EQ_POSE_REST) && !ink_painted((u32)EQ_RABBIT, (u32)EQ_POSE_REST),
+          "grey's place 1 paints the %s in REST where the rabbit stood (the rabbit's ink is not painted: %s)", name_of(anim.band[2].animal), ink_painted((u32)EQ_RABBIT, (u32)EQ_POSE_REST) ? "it is" : "right");
+}
+
 // The pixels an animal's masks cover (a cover of 1 or more), set into one picture's flags: a sink that only notes them.
 struct CoverSink {
     unsigned char* flags;
@@ -2228,6 +2292,7 @@ int main(int argc, char** argv) {
     checks_big();
     checks_pop();
     checks_five();
+    checks_hedgehog();
     checks_scene();
     checks_levels();
     checks_motion();

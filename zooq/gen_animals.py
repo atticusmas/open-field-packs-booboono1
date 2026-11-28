@@ -798,6 +798,57 @@ def bear(pose_no, k=1.0):
     return p
 
 
+HEDGEHOG_SCALE = 1.0         # grey, small: 0.6 to 1.5 times the rabbit's rest box (ANIM-02)
+HEDGEHOG_SPIKES = 10
+HEDGEHOG_LEN = 6.0           # a spike's rest length (design units)
+HEDGEHOG_PEAK_LEN = {1: 1.3, 2: 1.6, 3: 2.0}                 # PEAK: the spikes' length against their rest length (D-09)
+HEDGEHOG_BODY = (2.0, -7.0, 13.0, 11.0)                      # centre x, centre y, rx, ry of the body at rest
+
+
+def hedgehog(pose_no, k=1.0):
+    """The hedgehog, our own drawing in board O's line style: facing left, a round body with ten spikes along its back, a small
+    head with a pointed nose, two small legs; the spikes' tips in the band's colour. It bristles (D-03): BUILD the body puffed a
+    little, PEAK the spikes long and spread (1.3, 1.6 and 2.0 times their rest length for strength 1, 2, 3: D-09) and standing up
+    from the back, SETTLE the spikes going down again. The legs and the head stay where they are, so the feet stay put."""
+    p = Pose(HEDGEHOG_SCALE * k)
+    phase, st = loop_of(pose_no)
+    if phase == 'peak':
+        length, lean, puff, a_hi, a_lo = HEDGEHOG_LEN * HEDGEHOG_PEAK_LEN[st], 6.0, 1.0, 168.0, 6.0
+    elif phase == 'build':
+        length, lean, puff, a_hi, a_lo = HEDGEHOG_LEN * 1.1, 32.0, 1.04 + 0.01 * st, 158.0, 14.0
+    elif phase == 'settle':
+        length, lean, puff, a_hi, a_lo = HEDGEHOG_LEN * (1.0 + 0.12 * st), 55.0, 1.0, 156.0, 12.0
+    else:
+        length, lean, puff, a_hi, a_lo = HEDGEHOG_LEN, 42.0, 1.0, 156.0, 14.0
+    cx, cy, rx, ry = HEDGEHOG_BODY
+    bottom = cy + ry
+    rx, ry = rx * puff, ry * puff                            # puffed about the belly, which stays put
+    cy = bottom - ry
+
+    def on_body(a):
+        t = math.radians(a)
+        return (cx + rx * math.cos(t), cy - ry * math.sin(t))
+    for x in (-8, 6):                                        # the legs, behind the body
+        p.shape(rect(x, -1, x + 3.5, 6.5), True, 'ink', 'black')
+    delta = 8.0
+    tips = []
+    for i in range(HEDGEHOG_SPIKES):                         # the spikes, from the front to the back
+        a = a_hi + (a_lo - a_hi) * i / float(HEDGEHOG_SPIKES - 1)
+        d = math.radians(a - lean)
+        b0, b1, root = on_body(a - delta), on_body(a + delta), on_body(a)
+        tip = (root[0] + length * math.cos(d), root[1] - length * math.sin(d))
+        p.shape([b0, tip, b1], True, 'ink', 'black')
+        tips.append((root, tip))
+    p.ellipse(cx, cy, rx, ry, 0.0, 'ink', 'black')           # the body
+    for root, tip in tips:                                   # the tips in the band's colour
+        p.path('M%g,%g L%g,%g' % (lerp(root[0], tip[0], 0.62), lerp(root[1], tip[1], 0.62), tip[0], tip[1]), 'accent')
+    p.path('M-10,-5 C-14,-9 -21,-6 -25,0 C-21,4 -14,5 -10,4 Z', 'ink', fill='black')    # the head with its pointed nose
+    p.circle(-12, -7, 2.2, 'ink', fill='black')              # the ear
+    p.circle(-18, -2, 0.9)                                   # the eye
+    p.dot(-24.5, 0)                                          # the nose
+    return p
+
+
 def qbez(p0, c, p1, n=16):
     """n + 1 points along the quadratic curve p0, c, p1."""
     return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * c[0] + t * t * p1[0], (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * c[1] + t * t * p1[1])
@@ -880,6 +931,8 @@ def drawing(animal, pose_no, shift=0):
         return lion(pose_no, k)
     if animal == 'bear':
         return bear(pose_no, k)
+    if animal == 'hedgehog':
+        return hedgehog(pose_no, k)
     if animal == 'tiger':
         return tiger(pose_no, k)
     if animal == 'rabbit':
