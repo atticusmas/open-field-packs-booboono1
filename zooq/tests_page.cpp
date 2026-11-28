@@ -5,8 +5,9 @@
 //   clang++ -std=c++14 -O2 -Wall -o /tmp/eq_page_tests tests_page.cpp && /tmp/eq_page_tests
 //   /tmp/eq_page_tests --preview DIR      also writes DIR/rest.ppm, board.ppm, off-band.ppm, effect-off.ppm, gain.ppm,
 //                                         gain-greyed.ppm, q-bell.ppm, q-cut.ppm, type.ppm, two-readouts.ppm and
-//                                         widest.ppm, each with an @2x twin (DIR: the session's scratch folder, never
-//                                         inside a repository)
+//                                         widest.ppm, then silent, playing, animals-gain, animals-off-band,
+//                                         animals-effect-off, roster and animal-NAME for each animal drawn, each with an @2x
+//                                         twin (DIR: the session's scratch folder, never inside a repository)
 //
 // Each check prints one line ending PASS or FAIL; the program prints "N failure(s)" and answers N.
 #include <cstdarg>
@@ -205,6 +206,8 @@ static void write_both(const char* dir, const char* name) {
 static EqPageIn page_read(const u32 kinds[4], u32 b, u32 what, u32 gain, u32 q);
 static void sheet_of(u32 animal);
 static void playing_scene(u32 phase, u32 strength);
+static void state_scene(const EqPageIn& page);
+static void roster_scene();
 
 static void preview(const char* dir) {
     int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
@@ -259,6 +262,20 @@ static void preview(const char* dir) {
     write_both(dir, "silent");
     playing_scene(2, 3);
     write_both(dir, "playing");
+    // The page's states with the animals at rest (D-13 to D-15): a gain readout (blue's low shelf +6.0 DB, the whale BIG: board N's
+    // gain frame), blue held off (its corner OFF, no whale), the whole effect switched off; and the roster, 14 at rest.
+    state_scene(page_read(KIND_FIRST, 0, EQ_READ_GAIN, 36, 1));
+    write_both(dir, "animals-gain");
+    EqPageIn held_off = page_at(steps, 0);
+    held_off.band[0].off = 1;
+    state_scene(held_off);
+    write_both(dir, "animals-off-band");
+    EqPageIn all_off = page_at(steps, 0);
+    all_off.effect_off = 1;
+    state_scene(all_off);
+    write_both(dir, "animals-effect-off");
+    roster_scene();
+    write_both(dir, "roster");
     for (u32 a = 0; a < (u32)EQ_ANIMALS; ++a) {
         if (EQ_ANIMAL_POSES[a * (u32)EQ_POSES + (u32)EQ_POSE_REST].ink == (unsigned short)EQ_SPRITE_NONE) continue;
         sheet_of(a);
@@ -300,6 +317,36 @@ static void playing_scene(u32 phase, u32 strength) {
     EqAnimalsIn anim;
     eq_animals_fill(anim, page, index, react, 0);
     paint_scene(page, anim);
+}
+
+// The page and, over it, the animals at rest (nothing playing, every band at its first place), through eq_animals_fill.
+static void state_scene(const EqPageIn& page) {
+    EqReactAll react;
+    eq_react_clear(react);
+    static const u32 index[4] = { 0, 0, 0, 0 };
+    EqAnimalsIn anim;
+    eq_animals_fill(anim, page, index, react, 0);
+    paint_scene(page, anim);
+}
+
+// The roster at rest (plan 06, for the owner's look): one row a band, each animal of the band drawn by eq_paint_animal in its band's
+// colours at REST, in a cell of 96 x 56 framed by a 1 pixel box in the off colour.
+static void roster_scene() {
+    sink.reset();
+    for (u32 b = 0; b < 4u; ++b) {
+        u32 col = 0;
+        for (u32 a = 0; a < (u32)EQ_ANIMALS; ++a) {
+            if ((u32)EQ_ANIMAL_BAND[a] != b) continue;
+            int x0 = 2 + (int)col * 96, y0 = (int)b * 56;
+            sink.box(x0, y0, 96, 1, EQ_OFF_INK);
+            sink.box(x0, y0 + 55, 96, 1, EQ_OFF_INK);
+            sink.box(x0, y0, 1, 56, EQ_OFF_INK);
+            sink.box(x0 + 95, y0, 1, 56, EQ_OFF_INK);
+            eq_paint_animal(sink, b, a, (u32)EQ_POSE_REST, x0 + 48, y0 + (flier(a) ? 28 : 50));
+            ++col;
+        }
+    }
+    note_scene();
 }
 
 // ---------------------------------------------------------------- the checks
