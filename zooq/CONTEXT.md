@@ -1,5 +1,8 @@
 # open-field EQ: where the work stands
 
+> **Renamed 2026-11-28 (version 12):** the pack, the effect in the unit's lists, the card and the log tag are now `zooq` (ZooQ), the main source `zooq.cpp`, the pack `out/zooq.pack`. The repository moved to `~/open-field-projects/zooq`. The kept member stays `eq_bands`, so a sound saved with `eq` gets its bands back once `zooq` is picked on it again (until then it plays dry: its effect is 'eq', whose pack is not here). Everything below written before this note says `eq` for what is now `zooq`.
+
+
 Written 2026-11-26; steps 4, 5, 6 and 7 ran on the unit (step 6, version 8, the T3 page: tried on the unit 2026-11-27; the owner asked for a finer, accelerating frequency sweep as a follow-up; step 7, version 9, the animals: tried on the unit 2026-11-27, the owner: "everything looks as expected", figures under "## Step 7"). Read this first in a new session, then
 `~/open-field/eq-handoff.md` and the spec.
 
@@ -70,31 +73,31 @@ Only blue and red offer cuts, so the worst case is 3 + 1 + 1 + 3 = 8 filter sect
 From `~/open-field`. The pack tool refuses to overwrite: delete the old card or pack first.
 
 ```bash
-python3.12 -I ~/open-field-eq/gen_tables.py
+python3.12 -I ~/open-field-projects/zooq/gen_tables.py
 ```
 
 ```bash
-python3.12 -I ~/open-field-eq/gen_glyphs.py
+python3.12 -I ~/open-field-projects/zooq/gen_glyphs.py
 ```
 
 ```bash
-rm -f ~/open-field-eq/eq_card.s && python3.12 -I tools/pack_build.py card --recipe ~/open-field-eq/recipe.json --out ~/open-field-eq/eq_card.s
+rm -f ~/open-field-projects/zooq/eq_card.s && python3.12 -I tools/pack_build.py card --recipe ~/open-field-projects/zooq/recipe.json --out ~/open-field-projects/zooq/eq_card.s
 ```
 
 ```bash
-rm -f ~/open-field-eq/out/eq.pack && python3.12 -I tools/pack_build.py build3 --recipe ~/open-field-eq/recipe.json --profile profiles/op1f-1.7.3.json --out ~/open-field-eq/out/eq.pack
+rm -f ~/open-field-projects/zooq/out/eq.pack && python3.12 -I tools/pack_build.py build3 --recipe ~/open-field-projects/zooq/recipe.json --profile profiles/op1f-1.7.3.json --out ~/open-field-projects/zooq/out/eq.pack
 ```
 
 ```bash
-clang++ -std=c++14 -O2 -Wall -o /tmp/eq_tests ~/open-field-eq/tests.cpp && /tmp/eq_tests
+clang++ -std=c++14 -O2 -Wall -o /tmp/eq_tests ~/open-field-projects/zooq/tests.cpp && /tmp/eq_tests
 ```
 
 ```bash
-clang++ -std=c++14 -O2 -Wall -o /tmp/eq_page_tests ~/open-field-eq/tests_page.cpp && /tmp/eq_page_tests
+clang++ -std=c++14 -O2 -Wall -o /tmp/eq_page_tests ~/open-field-projects/zooq/tests_page.cpp && /tmp/eq_page_tests
 ```
 
 ```bash
-clang++ -std=c++11 -Wall -Werror -fsyntax-only ~/open-field-eq/tests_page.cpp
+clang++ -std=c++11 -Wall -Werror -fsyntax-only ~/open-field-projects/zooq/tests_page.cpp
 ```
 
 The page's previews (`/tmp/eq_page_tests --preview DIR`, then `sips -s format png` on each `.ppm`) go to a folder in the session scratchpad, never into a repository.
@@ -102,7 +105,7 @@ The page's previews (`/tmp/eq_page_tests --preview DIR`, then `sips -s format pn
 Checks after each build:
 - `open-xy/local/toolchain/bin/bfin-elf-objdump -t build/eq.cpp.o | grep UND` must list only `op1f_*` names (no runtime library).
 - `... -d build/eq.cpp.o | grep -E ">:$|LINK 0x|\[--SP\]"`: stack, 1 KiB for process and everything it calls. Now `eq_band_block` LINK 204, about 300 bytes in all.
-- `python3.12 -I tools/publish_check.py --forms-only ~/open-field-eq` must answer 0.
+- `python3.12 -I tools/publish_check.py --forms-only ~/open-field-projects/zooq` must answer 0.
 - Keep compiled listings in the scratchpad only.
 
 ## Filter design (eq_filter.h)

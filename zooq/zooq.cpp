@@ -1,10 +1,10 @@
-// eq, step 6: the four-band EQ for open-field on OS 1.7.3. Through level 8 of the base (docs/level-8.md), level 7's
+// zooq (ZooQ, formerly eq): the four-band EQ for open-field on OS 1.7.3. Through level 8 of the base (docs/level-8.md), level 7's
 // kept values (docs/level-7.md) and level 10's op1f_param_heard. The filters are eq_filter.h's, tested by tests.cpp; the
 // page is in layout N, painted by eq_page.h with glyphs of our own (eq_glyphs.h, made by gen_glyphs.py), tested by
 // tests_page.cpp. Nothing on the page is drawn with the base's own text font.
 //
 // What the owner meets:
-//   `eq` in the unit's lists of effects. It stands on the unit's `nitro`: a sound saved with it keeps nitro's name and
+//   `zooq` in the unit's lists of effects. It stands on the unit's `nitro`: a sound saved with it keeps nitro's name and
 //   knobs, switched off, and plays dry without the pack.
 //   Four bands, one on each knob: blue, ochre, grey, red. On the EQ's page (T3), a corner for each band that shows its
 //   frequency as heard (so an LFO moves it), and these gestures. The value a gesture changes shows in its corner for a
@@ -38,7 +38,7 @@ enum { ASK = 0, BLOCK_LEVEL_8 = 44, FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36, SAID
        COST_SAID_MOST = 256, METER_SAID_MOST = 256, WHOLE_SAID_MOST = 256, LEVELS_SAID_MOST = 128 };
 enum { PLACES = 17, MASTER = 16, BANDS = 4, KINDS_MOST = 6, GAIN_ZERO = EQ_GAIN_ZERO, GAIN_MOST = EQ_GAINS - 1 };
 
-extern "C" const Op1fCard op1f_card_eq OP1F_NAMED("op1f_card_eq");
+extern "C" const Op1fCard op1f_card_zooq OP1F_NAMED("op1f_card_zooq");
 
 static_assert(sizeof(Eq) <= 4096, "the recipe asks 4096 bytes a place");
 
@@ -79,7 +79,7 @@ static volatile u32 words[PLACES][BANDS] = { EQ_ROW_FIRST, EQ_ROW_FIRST, EQ_ROW_
 static const u32 FIRST[BANDS] = EQ_ROW_FIRST;
 
 // What each band changes of the sound, for the page's animals: one word a band a place, the most of |out - in| over the last
-// 16 blocks in the EQ's own units (full scale 2^26), written by eq_process alone and read by the frame function. Nothing is
+// 16 blocks in the EQ's own units (full scale 2^26), written by zooq_process alone and read by the frame function. Nothing is
 // written for a place inside another pack (32 and up): it has no page.
 static volatile u32 levels[PLACES][BANDS];
 
@@ -95,7 +95,7 @@ static inline u32 kind_at(u32 band, u32 w) {             // the kind the word na
 // What the calls cost, in two parts: the setting up (glides, filters worked out) and the filtering, with the sections
 // that ran, and a fourth figure, the cycles the metering took (inside the filtering figure too: eq_block meters between the
 // bands). Summed over 1024 calls on the audio thread, then handed over in single words for the frame function's log.
-// A fifth figure, the whole call (eq_process from its first line after the early return to the end of eq_block), is kept
+// A fifth figure, the whole call (zooq_process from its first line after the early return to the end of eq_block), is kept
 // apart: for each section count 0 to 10 the most such call of the 1024, so the log shows the eq's own worst case at each
 // count and not only the most of all of them.
 static u32 cost_calls, cost_sums[4], cost_most[4];       // the audio thread's alone
@@ -124,8 +124,8 @@ static void cost_count(u32 set_up, u32 filtering, u32 sections, u32 metering, u3
     ++cost_handed;
 }
 
-extern "C" void eq_process(const Op1fEffectBlock* now) OP1F_NAMED("eq_process");
-extern "C" void eq_process(const Op1fEffectBlock* now) {
+extern "C" void zooq_process(const Op1fEffectBlock* now) OP1F_NAMED("zooq_process");
+extern "C" void zooq_process(const Op1fEffectBlock* now) {
     if (now->bytes < (u32)BLOCK_LEVEL_8 || now->state == 0) return;
     u32 t_in = eq_cycles();                              // the whole call is timed from here, building set included
     const volatile u32* w = now->place < (u32)PLACES ? words[now->place] : FIRST;
@@ -161,8 +161,8 @@ static volatile u32 held_press[BANDS];
 
 enum { KEY_CLICK = 54, KEY_PRESS = 61 };
 
-extern "C" int eq_input(const Op1fInput* e) OP1F_NAMED("eq_input");
-extern "C" int eq_input(const Op1fInput* e) {
+extern "C" int zooq_input(const Op1fInput* e) OP1F_NAMED("zooq_input");
+extern "C" int zooq_input(const Op1fInput* e) {
     if (e->bytes < (u32)INPUT_LEVEL_2) return 0;
     u32 what = e->what, key = e->key;
     if (what != (u32)OP1F_TURN && key - (u32)KEY_PRESS < (u32)BANDS) {   // a knob pressed down or let go
@@ -211,7 +211,7 @@ extern "C" int eq_input(const Op1fInput* e) {
 
 // ---------------------------------------------------------------- the kept values, on the display thread
 
-static const char LOG_FILE[] = "op1f/eq.cpp";             // the log shows "eq"
+static const char LOG_FILE[] = "op1f/zooq.cpp";           // the log shows "zooq"
 static const char KEPT[] = "eq_bands";                   // the member, the card's ask of kind 6
 enum { KEPT_VERSION = 1, KEPT_ROOM = 192 };
 
@@ -225,8 +225,8 @@ static u32 place_of(unsigned where, unsigned which) {
     return PLACES;
 }
 
-extern "C" void eq_changed(unsigned where, unsigned which, unsigned how) OP1F_NAMED("eq_changed");
-extern "C" void eq_changed(unsigned where, unsigned which, unsigned how) {
+extern "C" void zooq_changed(unsigned where, unsigned which, unsigned how) OP1F_NAMED("zooq_changed");
+extern "C" void zooq_changed(unsigned where, unsigned which, unsigned how) {
     u32 p = place_of(where, which);
     if (p >= (u32)PLACES || how == (unsigned)OP1F_KEPT_SAVED) return;
     told |= 1u << p;
@@ -253,7 +253,7 @@ static u32 place_number(u32 p) { return p < 16u ? (p & 7u) + 1u : 0u; }
 
 static void say(const char* what, u32 p, int answer) {
     if (++keeps.lines > (u32)SAID_MOST) return;
-    op1f_log(3, LOG_FILE, 1, "eq: %s %u: %s (answer %d)", place_name(p), place_number(p), what, answer);
+    op1f_log(3, LOG_FILE, 1, "zooq: %s %u: %s (answer %d)", place_name(p), place_number(p), what, answer);
 }
 
 static void set_words(u32 p, const u32* w) {
@@ -366,7 +366,7 @@ static void text_kept(const u32* w) {
 static int read_place(u32 p) {
     unsigned where, which;
     where_of(p, &where, &which);
-    int got = op1f_value_get(&op1f_card_eq, where, which, KEPT, keeps.text, sizeof keeps.text);
+    int got = op1f_value_get(&op1f_card_zooq, where, which, KEPT, keeps.text, sizeof keeps.text);
     if (got == OP1F_NOT_NOW) return got;
     u32 w[BANDS] = { FIRST[0], FIRST[1], FIRST[2], FIRST[3] };
     if (got >= 0) {
@@ -384,7 +384,7 @@ static int write_place(u32 p) {
     unsigned where, which;
     where_of(p, &where, &which);
     text_kept(keeps.mine[p]);
-    int answer = op1f_value_set(&op1f_card_eq, where, which, KEPT, keeps.text);
+    int answer = op1f_value_set(&op1f_card_zooq, where, which, KEPT, keeps.text);
     if (answer == OP1F_NOT_NOW) return answer;
     if (answer != 0) say("its bands not kept", p, answer);
     return 0;
@@ -403,7 +403,7 @@ enum { HOLD_MS = 500 };
 
 static void say_gesture(u32 p, u32 b, const char* what) {
     if (++keeps.gesture_lines > (u32)GESTURES_SAID_MOST) return;
-    op1f_log(3, LOG_FILE, 6, "eq: %s %u, band %u: %s", place_name(p), place_number(p), b + 1u, what);
+    op1f_log(3, LOG_FILE, 6, "zooq: %s %u, band %u: %s", place_name(p), place_number(p), b + 1u, what);
 }
 
 // A knob held half a second without a turn, nor shift: the band off, or on again, once for the press. The frame
@@ -451,7 +451,7 @@ static void say_levels(u32 place) {
     u32 moved = 0;
     for (u32 b = 0; b < (u32)BANDS; ++b) moved |= tuning.moving[b];
     if (moved && ++tuning.lines <= (u32)LEVELS_SAID_MOST)
-        op1f_log(3, LOG_FILE, 8, "eq: 256 frames of place %u: most %d/%d/%d/%d dB, moving %u/%u/%u/%u, strength 3 %u/%u/%u/%u", place,
+        op1f_log(3, LOG_FILE, 8, "zooq: 256 frames of place %u: most %d/%d/%d/%d dB, moving %u/%u/%u/%u, strength 3 %u/%u/%u/%u", place,
                  eq_db_of(tuning.most[0]), eq_db_of(tuning.most[1]), eq_db_of(tuning.most[2]), eq_db_of(tuning.most[3]),
                  tuning.moving[0], tuning.moving[1], tuning.moving[2], tuning.moving[3],
                  tuning.strong[0], tuning.strong[1], tuning.strong[2], tuning.strong[3]);
@@ -472,7 +472,7 @@ static void take_gestures(u32 p, u32 ms) {
             words[p][b] = FIRST[b];
             keeps.to_write |= 1u << p;
             eq_readout_clear(readouts.band[b]);          // the band is back at its first settings: no readout
-            int answer = op1f_param_set(&op1f_card_eq, ASK, p, b, VALUE_FIRST[b]);
+            int answer = op1f_param_set(&op1f_card_zooq, ASK, p, b, VALUE_FIRST[b]);
             say_gesture(p, b, answer == 0 ? "shift+click: its first settings" : "shift+click: its first settings, but not its frequency");
             continue;
         }
@@ -494,7 +494,7 @@ static void take_gestures(u32 p, u32 ms) {
         u32 what = eq_readout_pick(gain, (int)clicks, qs != 0 ? 1u : 0u);
         if (what != (u32)EQ_READ_NONE) eq_readout_set(readouts.band[b], what, ms);
         if (++keeps.gesture_lines <= (u32)GESTURES_SAID_MOST)
-            op1f_log(3, LOG_FILE, 2, "eq: %s %u, band %u: clicks %u, press+turn %d, shift+turn %d: kind %u, gain %d, q %u",
+            op1f_log(3, LOG_FILE, 2, "zooq: %s %u, band %u: clicks %u, press+turn %d, shift+turn %d: kind %u, gain %d, q %u",
                      place_name(p), place_number(p), b + 1u, clicks, qs, gain, t, (int)g - GAIN_ZERO, q);
     }
 }
@@ -531,10 +531,10 @@ static void take_frequency(u32 p, u32 ms) {
         }
         if (moved != 0 && p < (u32)PLACES) {
             int v = 0;
-            if (op1f_param_get(&op1f_card_eq, ASK, p, b, &v) == 0) {
+            if (op1f_param_get(&op1f_card_zooq, ASK, p, b, &v) == 0) {
                 if (freq.last_at[b] == p && v - freq.last[b] <= 1 && freq.last[b] - v <= 1) v = freq.last[b];
                 int next = (int)held(v + moved, VALUE_LEAST[b], VALUE_MOST[b]);
-                if (next != v && op1f_param_set(&op1f_card_eq, ASK, p, b, next) == 0) {
+                if (next != v && op1f_param_set(&op1f_card_zooq, ASK, p, b, next) == 0) {
                     freq.moved[b] += next - v;
                     freq.last[b] = next;
                     freq.last_at[b] = p;
@@ -544,7 +544,7 @@ static void take_frequency(u32 p, u32 ms) {
         if (freq.active[b] && t.speed == 0) {            // the turn has come to rest: tell of it
             freq.active[b] = 0;
             if (++freq.lines <= (u32)FREQ_SAID_MOST && p < (u32)PLACES)
-                op1f_log(3, LOG_FILE, 10, "eq: %s %u, band %u: frequency turned %d detents, moved %d values, most %u.%02u a detent, over %u ms",
+                op1f_log(3, LOG_FILE, 10, "zooq: %s %u, band %u: frequency turned %d detents, moved %d values, most %u.%02u a detent, over %u ms",
                          place_name(p), place_number(p), b + 1u, freq.detents[b] / 1024, freq.moved[b], freq.most[b] >> 8,
                          ((freq.most[b] & 255u) * 100u) >> 8, ms - freq.from_ms[b]);
         }
@@ -555,8 +555,8 @@ static void take_frequency(u32 p, u32 ms) {
 
 static volatile u32 shown_where, shown_how;               // written by `shown`, read by the frame function
 
-extern "C" void eq_shown(unsigned where, unsigned how) OP1F_NAMED("eq_shown");
-extern "C" void eq_shown(unsigned where, unsigned how) {
+extern "C" void zooq_shown(unsigned where, unsigned how) OP1F_NAMED("zooq_shown");
+extern "C" void zooq_shown(unsigned where, unsigned how) {
     shown_where = where;
     shown_how = how;
 }
@@ -588,7 +588,7 @@ static void paint(void* canvas, u32 where, u32 how, u32 ms) {
         c.off = w_off(w);
         c.readout = eq_readout_live(readouts.band[b], ms);
         int value = 0;
-        c.heard = op1f_param_heard(&op1f_card_eq, ASK, where, b, &value) == 0;
+        c.heard = op1f_param_heard(&op1f_card_zooq, ASK, where, b, &value) == 0;
         c.hz = c.heard ? eq_hz_of_fine(held(value, VALUE_LEAST[b], VALUE_MOST[b])) : 0u;
     }
     PackSink sink = { canvas };
@@ -607,8 +607,8 @@ static void say_page(u32 how, u32 where) {
     if (said == page.said) return;
     page.said = said;
     if (++page.lines > (u32)SAID_MOST) return;
-    if (up) op1f_log(3, LOG_FILE, 3, "eq: its page is on the screen for place %u, switched %s", where, off ? "off" : "on");
-    else op1f_log(3, LOG_FILE, 4, "eq: its page is no longer on the screen");
+    if (up) op1f_log(3, LOG_FILE, 3, "zooq: its page is on the screen for place %u, switched %s", where, off ? "off" : "on");
+    else op1f_log(3, LOG_FILE, 4, "zooq: its page is no longer on the screen");
 }
 
 static struct { u32 seen, lines, sections, quiet, metering_lines, whole_lines, whole_high; } cost;
@@ -634,17 +634,17 @@ static void say_cost() {
     cost.sections = sections;
     cost.quiet = 0;
     if (++cost.lines > (u32)COST_SAID_MOST) return;
-    op1f_log(3, LOG_FILE, 5, "eq: 1024 calls: setting up %u cycles on average, %u most; filtering %u on average, %u most; sections %u on average, %u most",
+    op1f_log(3, LOG_FILE, 5, "zooq: 1024 calls: setting up %u cycles on average, %u most; filtering %u on average, %u most; sections %u on average, %u most",
              cost_average[0], cost_highest[0], cost_average[1], cost_highest[1], cost_average[2], cost_highest[2]);
     if (++cost.metering_lines <= (u32)METER_SAID_MOST)
-        op1f_log(3, LOG_FILE, 7, "eq: metering, 1024 calls: %u cycles on average, %u most", cost_average[3], cost_highest[3]);
+        op1f_log(3, LOG_FILE, 7, "zooq: metering, 1024 calls: %u cycles on average, %u most", cost_average[3], cost_highest[3]);
     if (++cost.whole_lines <= (u32)WHOLE_SAID_MOST)
-        op1f_log(3, LOG_FILE, 9, "eq: 1024 calls, the most a call by sections 0 to 10: %u %u %u %u %u %u %u %u %u %u %u",
+        op1f_log(3, LOG_FILE, 9, "zooq: 1024 calls, the most a call by sections 0 to 10: %u %u %u %u %u %u %u %u %u %u %u",
                  by[0], by[1], by[2], by[3], by[4], by[5], by[6], by[7], by[8], by[9], by[10]);
 }
 
-extern "C" void eq_frame(const Op1fFrame* now) OP1F_NAMED("eq_frame");
-extern "C" void eq_frame(const Op1fFrame* now) {
+extern "C" void zooq_frame(const Op1fFrame* now) OP1F_NAMED("zooq_frame");
+extern "C" void zooq_frame(const Op1fFrame* now) {
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
     if (!keeps.started) {
         keeps.started = 1;
@@ -653,7 +653,7 @@ extern "C" void eq_frame(const Op1fFrame* now) {
         keeps.to_read = (1u << PLACES) - 1u;
     }
     // Read the settings of the places that ride the EQ and were loaded, or have just begun to ride it.
-    u32 riding = op1f_riding(&op1f_card_eq, ASK) & ((1u << PLACES) - 1u);
+    u32 riding = op1f_riding(&op1f_card_zooq, ASK) & ((1u << PLACES) - 1u);
     keeps.to_read |= told | (riding & ~keeps.riding);
     told = 0;
     keeps.riding = riding;
@@ -662,7 +662,7 @@ extern "C" void eq_frame(const Op1fFrame* now) {
         if ((keeps.to_read >> p) & 1u)
             if (read_place(p) == 0) keeps.to_read &= ~(1u << p);
     u32 how = shown_how, where = shown_where;
-    u32 up = now->page == &op1f_card_eq && (how & (u32)OP1F_SHOWN_UP);
+    u32 up = now->page == &op1f_card_zooq && (how & (u32)OP1F_SHOWN_UP);
     u32 ready = where < (u32)PLACES && !((keeps.to_read >> where) & 1u);
     u32 shown = up && ready ? where : (u32)PLACES;
     if (shown != readouts.where) {                       // the page left, or another place's came up: no stale readout
