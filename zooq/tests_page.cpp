@@ -1109,22 +1109,31 @@ static void checks_q_type_readout() {
 // paint() calls) into the animals, painted over the page. Nothing here copies eq.cpp: the pack's glue (decoding its words, the
 // hand-over, the call sites) is only seen on the unit. With `alone` the other three animals are hidden after the fill, so the
 // masks in the middle of the page are this band's.
+// With `index` not 0 the band's kind is its place `index` in its list of kinds, reached by one press+turn step from place 0 at the
+// start of the run (eq_react_turn, as take_gestures calls it): the new animal pops in for 210 ms, which is no part of the loop
+// (left_rest_ms looks at the loop's poses only). any_peak_*: the first peak pose of any strength and whether ink stood in the box then.
 struct EndToEnd {
-    int hand_ms, left_rest_ms, peak_ms, frames, rest_frames, ink_found, outside;
-    u32 first_word, first_strength, most_word, peak_pose, animal_seen;
+    int hand_ms, left_rest_ms, peak_ms, frames, rest_frames, ink_found, outside, any_peak_ms, any_ink;
+    u32 first_word, first_strength, most_word, peak_pose, animal_seen, any_peak_pose;
 };
 
-static void end_to_end(u32 band, u32 kind, int step, double hz, u32 gain, int x_lo, int x_hi, bool alone, EndToEnd& out) {
+static void end_to_end(u32 band, u32 kind, int step, double hz, u32 gain, int x_lo, int x_hi, bool alone, EndToEnd& out, u32 index = 0) {
     static Eq e;
     EqSet set[4] = { { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 }, { 0, EQ_OFF, 0, 24 } };
     set[band].step = (u32)step; set[band].kind = kind; set[band].q = 1; set[band].gain = gain;
     volatile u32 lv[4] = { 0, 0, 0, 0 };
     EqReactAll react;
     eq_react_clear(react);
-    out.hand_ms = out.left_rest_ms = out.peak_ms = -1;
-    out.frames = out.rest_frames = out.ink_found = out.outside = 0;
+    out.hand_ms = out.left_rest_ms = out.peak_ms = out.any_peak_ms = -1;
+    out.frames = out.rest_frames = out.ink_found = out.outside = out.any_ink = 0;
     out.first_word = out.first_strength = out.most_word = 0;
-    out.peak_pose = 0;
+    out.peak_pose = out.any_peak_pose = 0;
+    u32 idx[4] = { 0, 0, 0, 0 };
+    idx[band] = index;
+    if (index) {                                         // one press+turn step from place 0, at the start of the run
+        eq_react_kind(react, band, 0, 1000, 0);
+        eq_react_turn(react, band, 0, index, 1, 1000);
+    }
     out.animal_seen = (u32)EQ_ANIMALS;
     const double rate = 44100.0;
     const u32 blocks = (u32)(1.2 * rate / 64.0);
@@ -1147,12 +1156,12 @@ static void end_to_end(u32 band, u32 kind, int step, double hz, u32 gain, int x_
         while (now >= next_ms) {                         // a frame of the unit's display
             EqReactIn in[4];
             for (u32 b = 0; b < 4u; ++b) { in[b].word = lv[b]; in[b].kind = b == band ? kind : (u32)EQ_OFF; in[b].gain = gain; in[b].off = 0; }
+            for (u32 b = 0; b < 4u; ++b) eq_react_kind(react, b, idx[b], next_ms, 0);     // the frame's quiet sighting
             eq_react_step(react, in, next_ms);
             EqPageIn page = page_at(steps, 0);
             page.band[band].kind = kind; page.band[band].q = 1; page.band[band].gain = gain;
-            static const u32 index[4] = { 0, 0, 0, 0 };
             EqAnimalsIn anim;
-            eq_animals_fill(anim, page, index, react, next_ms);
+            eq_animals_fill(anim, page, idx, react, next_ms);
             if (alone) for (u32 b = 0; b < 4u; ++b) if (b != band) anim.band[b].hidden = 1;
             paint_scene(page, anim);
             ++out.frames;
@@ -1160,7 +1169,15 @@ static void end_to_end(u32 band, u32 kind, int step, double hz, u32 gain, int x_
             u32 pose = anim.band[band].pose;
             out.animal_seen = anim.band[band].animal;
             if (pose == (u32)EQ_POSE_REST) ++out.rest_frames;
-            else if (out.left_rest_ms < 0) out.left_rest_ms = (int)next_ms;
+            else if (pose < (u32)EQ_POSE_POP && out.left_rest_ms < 0) out.left_rest_ms = (int)next_ms;
+            if (pose >= (u32)EQ_POSE_LOOP + 3u && pose <= (u32)EQ_POSE_LOOP + 5u && out.any_peak_ms < 0) {    // a peak pose, any strength
+                out.any_peak_ms = (int)next_ms;
+                out.any_peak_pose = pose;
+                for (int i = 0; i < sink.count; ++i) {
+                    const Call& c = sink.calls[i];
+                    if (!c.is_box && c.colour == EQ_NUMERAL_INK && c.x >= x_lo && c.x + c.w - 1 <= x_hi && c.y + c.h <= (int)EQ_GROUND_Y) out.any_ink = 1;
+                }
+            }
             if (alone)
                 for (int i = 0; i < sink.count; ++i) {   // every mask in the middle of the page is this animal's
                     const Call& c = sink.calls[i];
@@ -1204,6 +1221,17 @@ static void checks_animals() {
           "at 0 dB %d of %d frames in rest",
           tiger.animal_seen < (u32)EQ_ANIMALS ? EQ_ANIMAL_NAMES[tiger.animal_seen] : "none", tiger.hand_ms, tiger.first_word, tiger.first_strength,
           tiger.left_rest_ms, tiger.peak_pose, tiger.peak_ms, tiger.ink_found ? "yes" : "no", tiger.outside, tiger_flat.rest_frames, tiger_flat.frames);
+    // Blue's press+turn from LOW SHELF to HP 6 (place 1), a sine of 0.25 FS at 101 Hz below the corner at step 111 (494 Hz): the band
+    // removes most of it (D-06: an HP band moves with what it removes). The elephant arrives with the pop, then trumpets at x 172.
+    EndToEnd ele;
+    end_to_end(0, EQ_HP6, 111, 101.0, EQ_GAIN_ZERO, 140, 204, true, ele, 1);
+    bool eok = ele.animal_seen == (u32)EQ_ELEPHANT && ele.hand_ms > 0 && ele.first_strength >= 2u && ele.left_rest_ms > 0 &&
+               ele.left_rest_ms - ele.hand_ms <= 2 * (int)EQ_TICK_MS && ele.any_peak_ms > 0 && ele.any_ink && ele.outside == 0;
+    check("S. end to end, elephant:", eok,
+          "press+turn from LOW SHELF to HP 6, a sine of 0.25 FS at 101 Hz under the corner (494 Hz): blue's animal is %s (want elephant), first hand-over at %d ms word %u "
+          "strength %u, out of rest at %d ms (%d ms later, at most %d), pose %u (a peak) at %d ms with ink in x 140 to 204 above row 160: %s, %d masks outside x 140 to 204 in the middle of the page",
+          ele.animal_seen < (u32)EQ_ANIMALS ? EQ_ANIMAL_NAMES[ele.animal_seen] : "none", ele.hand_ms, ele.first_word, ele.first_strength, ele.left_rest_ms,
+          ele.left_rest_ms - ele.hand_ms, 2 * (int)EQ_TICK_MS, ele.any_peak_pose, ele.any_peak_ms, ele.any_ink ? "yes" : "no", ele.outside);
 }
 
 // K. the roster (ANIM-02, D-01, D-02): the animal each kind of each band gets, checked against a rule written here by kind, so the
@@ -1309,6 +1337,15 @@ static void checks_drawn() {
         }
         check(label, over == 0, "no ink or accent of any pose reaches row %d or lower (%d sprites do)", (int)EQ_GROUND_Y, over);
         check(label, outside == 0, "every mask of every pose lies within x 124 to 367 and y 60 to 161 (%d do not)", outside);
+        // D-16: the squash is REST at 1.15 times the width and 0.75 of the height about the feet, the overshoot 0.92 by 1.12; a ground animal's
+        // feet stay on row 159 in both (a flier's box moves about its anchor).
+        Box sq, ov;
+        bool pops = ink_box(animal, (u32)EQ_POSE_POP, sq) && ink_box(animal, (u32)EQ_POSE_POP + 1u, ov) && have;
+        int rw = rest.x1 - rest.x0 + 1, rh = rest.y1 - rest.y0 + 1;
+        int sw = sq.x1 - sq.x0 + 1, sh = sq.y1 - sq.y0 + 1, ow = ov.x1 - ov.x0 + 1, oh = ov.y1 - ov.y0 + 1;
+        bool foot_ok = flier(animal) || (sq.y1 == (int)EQ_GROUND_Y - 1 && ov.y1 == (int)EQ_GROUND_Y - 1);
+        check(label, pops && foot_ok && sw > rw && sh < rh && ow < rw && oh > rh,
+              "the squash is wider and lower than REST (%d x %d against %d x %d), the overshoot narrower and taller (%d x %d), the feet on row 159 in both", sw, sh, rw, rh, ow, oh);
         u32 main_animal = (u32)EQ_ROSTER[band][0];
         if (animal != main_animal && drawn(main_animal)) {       // ANIM-02: the band's weight class
             Box m;
@@ -1432,6 +1469,193 @@ static void checks_bird() {
     }
     check("S. bird:", cover[0] < cover[1] && cover[1] < cover[2] && settle[0] < settle[1] && settle[1] < settle[2],
           "more notes with the strength: the accent's cover at PEAK is %d, %d, %d and at SETTLE %d, %d, %d (strength 1, 2, 3)", cover[0], cover[1], cover[2], settle[0], settle[1], settle[2]);
+}
+
+// ---------------------------------------------------------------- the pop of a new animal (D-16): the rule is eq_react.h's
+
+// One run of blue's pop, as eq.cpp's frame calls it: a frame every 10 ms from T - 100 to T + 500; at T the kind moves from the place
+// `was` to the place `index`, either by eq_react_turn with `turns` press+turn steps (as take_gestures calls it) or, with `quiet`,
+// by eq_react_kind with by_gesture 0 (what eq_frame's sighting does for a load, a reset, a hold or a page coming up); each frame
+// the quiet sighting, eq_react_step with `word` for blue, and eq_animals_fill. `sighted`: the band's place was seen before T (else
+// the first sighting is the move itself). A gain readout (`readout`) is on blue's corner from T + 20 to T + 40.
+struct PopRun { u32 pose[4], animal_at_t, animal_end, readout_pose, after_readout_pose; int between_loop, later_loop, popping_end; };
+
+static PopRun pop_run(u32 was, u32 index, int turns, u32 word, bool sighted, bool quiet, u32 readout) {
+    static const u32 T = 5000;
+    PopRun out;
+    std::memset(&out, 0, sizeof out);
+    EqReactAll r;
+    eq_react_clear(r);
+    EqReactIn in[4];
+    for (u32 b = 0; b < 4u; ++b) { in[b].word = b == 0u ? word : 0u; in[b].kind = KIND_FIRST[b]; in[b].gain = EQ_GAIN_ZERO; in[b].off = 0; }
+    int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+    u32 idx[4] = { was, 0, 0, 0 };
+    for (u32 ms = T - 100u; ms <= T + 500u; ms += 10u) {
+        if (ms == T) {
+            idx[0] = index;
+            if (quiet) eq_react_kind(r, 0, index, ms, 0);
+            else eq_react_turn(r, 0, was, index, turns, ms);
+        }
+        if (sighted || ms >= T) eq_react_kind(r, 0, idx[0], ms, 0);       // the frame's quiet sighting
+        eq_react_step(r, in, ms);
+        EqPageIn page = page_at(steps, 0);
+        page.band[0].readout = (ms >= T + 20u && ms < T + 40u) ? readout : (u32)EQ_READ_NONE;
+        EqAnimalsIn anim;
+        eq_animals_fill(anim, page, idx, r, ms);
+        u32 pose = anim.band[0].pose;
+        if (ms == T) { out.pose[0] = pose; out.animal_at_t = anim.band[0].animal; }
+        if (ms == T + 70u) out.pose[1] = pose;
+        if (ms == T + 140u) out.pose[2] = pose;
+        if (ms == T + 210u) out.pose[3] = pose;
+        if (ms == T + 30u) out.readout_pose = pose;
+        if (ms == T + 50u) out.after_readout_pose = pose;
+        if (ms >= T && ms < T + 210u && pose >= (u32)EQ_POSE_LOOP && pose < (u32)EQ_POSE_POP) out.between_loop = 1;   // a loop pose inside the pop's time
+        if (ms > T + 210u && pose >= (u32)EQ_POSE_LOOP && pose < (u32)EQ_POSE_POP) out.later_loop = 1;
+        out.animal_end = anim.band[0].animal;
+    }
+    out.popping_end = (int)r.band[0].popping;
+    return out;
+}
+
+static bool no_pop(const PopRun& p) {
+    return p.pose[0] == (u32)EQ_POSE_REST && p.pose[1] == (u32)EQ_POSE_REST && p.pose[2] == (u32)EQ_POSE_REST && p.pose[3] == (u32)EQ_POSE_REST;
+}
+
+static void checks_pop() {
+    const u32 strong = (u32)EQ_T2 + 1000000u;
+    // F. pop: a press+turn step from place 0 to place 1 (LOW SHELF to HP 6: the whale to the elephant) at ms T gives the squash (pose 10),
+    // the overshoot (11), the rest (0) at T, T + 70 and T + 140, and the loop begins again from rest at T + 210: no loop pose
+    // before it though a strong sound plays under it, and one within the next 290 ms.
+    PopRun pop = pop_run(0, 1, 1, strong, true, false, (u32)EQ_READ_NONE);
+    check("F. pop:", pop.pose[0] == (u32)EQ_POSE_POP && pop.pose[1] == (u32)EQ_POSE_POP + 1u && pop.pose[2] == (u32)EQ_POSE_REST && pop.pose[3] == (u32)EQ_POSE_REST &&
+                         !pop.between_loop && pop.later_loop && pop.popping_end == 0 && pop.animal_at_t == (u32)EQ_ELEPHANT && pop.animal_end == (u32)EQ_ELEPHANT,
+          "eq_react_turn(0 to 1, 1 turn): poses %u, %u, %u at T, T+70, T+140 (want 10, 11, 0) and %u at T+210 (rest), a loop pose inside the pop: %s, one after it: %s, "
+          "the elephant from T on (%s), popping over at the end: %s",
+          pop.pose[0], pop.pose[1], pop.pose[2], pop.pose[3], pop.between_loop ? "YES" : "no", pop.later_loop ? "yes" : "NO", name_of(pop.animal_at_t), pop.popping_end == 0 ? "yes" : "NO");
+    // F. pop: with no sound the same run shows the same three frames, then rest.
+    PopRun quiet_sound = pop_run(0, 1, 1, 0, true, false, (u32)EQ_READ_NONE);
+    check("F. pop:", quiet_sound.pose[0] == (u32)EQ_POSE_POP && quiet_sound.pose[1] == (u32)EQ_POSE_POP + 1u && quiet_sound.pose[2] == (u32)EQ_POSE_REST && quiet_sound.pose[3] == (u32)EQ_POSE_REST &&
+                         !quiet_sound.later_loop,
+          "the same step on a silent band: poses %u, %u, %u, %u (10, 11, 0, 0) and no loop pose after it", quiet_sound.pose[0], quiet_sound.pose[1], quiet_sound.pose[2], quiet_sound.pose[3]);
+    // F. pop: no pop without a press+turn: turns 0 (a load, a hold, the page coming up) swaps the animal at once and never pops.
+    PopRun load = pop_run(0, 1, 0, 0, true, false, (u32)EQ_READ_NONE);
+    check("F. pop:", no_pop(load) && load.animal_at_t == (u32)EQ_ELEPHANT, "eq_react_turn(0 to 1, no turn): no pop (poses %u, %u, %u, %u), the elephant at once (%s)",
+          load.pose[0], load.pose[1], load.pose[2], load.pose[3], name_of(load.animal_at_t));
+    // F. pop: a turn held at the end of the list (the index stays) never pops.
+    PopRun held_end = pop_run(5, 5, 1, 0, true, false, (u32)EQ_READ_NONE);
+    check("F. pop:", no_pop(held_end) && held_end.animal_end == (u32)EQ_RHINO && held_end.animal_at_t == (u32)EQ_RHINO, "eq_react_turn(5 to 5, 1 turn: held at the end): no pop (poses %u, %u, %u, %u)",
+          held_end.pose[0], held_end.pose[1], held_end.pose[2], held_end.pose[3]);
+    // F. pop: a shift+click's index 0 with turns 0 (the band's first settings, from place 2) gives no pop, and the animal is the whale.
+    PopRun reset = pop_run(2, 0, 0, 0, true, false, (u32)EQ_READ_NONE);
+    check("F. pop:", no_pop(reset) && reset.animal_at_t == (u32)EQ_WHALE, "eq_react_turn(2 to 0, no turn: a shift+click): no pop (poses %u, %u, %u, %u), the whale at once (%s)",
+          reset.pose[0], reset.pose[1], reset.pose[2], reset.pose[3], name_of(reset.animal_at_t));
+    // F. pop: eq_react_kind with by_gesture 0 (the frame's quiet sighting) never pops.
+    PopRun sighting = pop_run(0, 1, 1, 0, true, true, (u32)EQ_READ_NONE);
+    check("F. pop:", no_pop(sighting) && sighting.animal_at_t == (u32)EQ_ELEPHANT, "eq_react_kind(by_gesture 0) on a new index: no pop (poses %u, %u, %u, %u), the elephant at once",
+          sighting.pose[0], sighting.pose[1], sighting.pose[2], sighting.pose[3]);
+    // F. pop: the first sighting after eq_react_clear only records the index: no pop, even with a turn.
+    PopRun first = pop_run(0, 1, 1, 0, false, false, (u32)EQ_READ_NONE);
+    check("F. pop:", no_pop(first) && first.animal_at_t == (u32)EQ_ELEPHANT, "the first sighting after eq_react_clear (a step to place 1): no pop (poses %u, %u, %u, %u)", first.pose[0], first.pose[1], first.pose[2], first.pose[3]);
+    // F. pop: HP 6 to HP 12 (place 1 to 2, one turn) pops too: the animal is the same elephant (RESEARCH OQ5).
+    PopRun slope = pop_run(1, 2, 1, 0, true, false, (u32)EQ_READ_NONE);
+    check("F. pop:", slope.pose[0] == (u32)EQ_POSE_POP && slope.pose[1] == (u32)EQ_POSE_POP + 1u && slope.pose[2] == (u32)EQ_POSE_REST && slope.animal_at_t == (u32)EQ_ELEPHANT,
+          "HP 6 to HP 12 (place 1 to 2, one turn): poses %u, %u, %u (10, 11, 0) of the same %s", slope.pose[0], slope.pose[1], slope.pose[2], name_of(slope.animal_at_t));
+    // F. pop: a step back down (place 1 to 0, one turn, the whale returns) pops as well.
+    PopRun back = pop_run(1, 0, -1, 0, true, false, (u32)EQ_READ_NONE);
+    check("F. pop:", back.pose[0] == (u32)EQ_POSE_POP && back.pose[1] == (u32)EQ_POSE_POP + 1u && back.animal_at_t == (u32)EQ_WHALE,
+          "a step from place 1 back to 0 (the whale): poses %u, %u (10, 11) of the %s", back.pose[0], back.pose[1], name_of(back.animal_at_t));
+    // F. pop: a gain readout on a low shelf during a pop gives BIG (it wins over the pop); the pop goes on under it.
+    PopRun big = pop_run(1, 0, -1, 0, true, false, (u32)EQ_READ_GAIN);
+    check("F. pop:", big.readout_pose == (u32)EQ_POSE_BIG && big.after_readout_pose == (u32)EQ_POSE_POP && big.pose[0] == (u32)EQ_POSE_POP,
+          "a gain readout on the low shelf at T+30 during the pop: pose %u (BIG is %u), at T+50 without it %u (the squash, %u)", big.readout_pose, (u32)EQ_POSE_BIG, big.after_readout_pose, (u32)EQ_POSE_POP);
+    // F. pop: the rule's popping flag is down by 210 ms and a frame at the same ms changes nothing.
+    EqReactAll r;
+    eq_react_clear(r);
+    eq_react_kind(r, 2, 0, 100, 0);
+    eq_react_turn(r, 2, 0, 1, 1, 200);
+    bool up = r.band[2].popping == 1u && r.band[2].pop_at == 200u && r.band[2].phase == 0u && r.band[0].popping == 0u;
+    EqReactIn in[4];
+    for (u32 b = 0; b < 4u; ++b) { in[b].word = 0; in[b].kind = KIND_FIRST[b]; in[b].gain = EQ_GAIN_ZERO; in[b].off = 0; }
+    eq_react_step(r, in, 200);
+    eq_react_step(r, in, 409);
+    bool still = r.band[2].popping == 1u;
+    eq_react_step(r, in, 410);
+    check("F. pop:", up && still && r.band[2].popping == 0u,
+          "grey's pop is up at T (popping, pop_at 200, phase 0, no other band), still up at T+209 and over at T+210 (EQ_POP_MS %d a frame, three frames)", (int)EQ_POP_MS);
+    // F. pop: the squash painted at blue's spot: the elephant's squash sprite is the mask at its place, with its lowest ink on row 159 and its box
+    // wider and lower than REST's, the overshoot narrower and taller.
+    {
+        int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+        u32 idx[4] = { 1, 0, 0, 0 };
+        EqReactAll rr;
+        eq_react_clear(rr);
+        eq_react_kind(rr, 0, 0, 100, 0);
+        eq_react_turn(rr, 0, 0, 1, 1, 200);
+        EqPageIn page = page_at(steps, 0);
+        EqAnimalsIn anim;
+        bool painted_both = true;
+        Box rest_box, sq_box, ov_box;
+        bool have = ink_box((u32)EQ_ELEPHANT, (u32)EQ_POSE_REST, rest_box);
+        for (u32 q = 0; q < 2u; ++q) {
+            eq_animals_fill(anim, page, idx, rr, 200u + 70u * q);
+            paint_scene(page, anim);
+            Box want;
+            bool found = false;
+            if (ink_box((u32)EQ_ELEPHANT, (u32)EQ_POSE_POP + q, want) && anim.band[0].animal == (u32)EQ_ELEPHANT && anim.band[0].pose == (u32)EQ_POSE_POP + q)
+                for (int i = 0; i < sink.count; ++i) { const Call& c = sink.calls[i]; if (!c.is_box && c.x == want.x0 && c.y == want.y0 && c.w == want.x1 - want.x0 + 1) found = true; }
+            if (!found) painted_both = false;
+            (q ? ov_box : sq_box) = want;
+        }
+        check("F. pop:", have && painted_both && sq_box.y1 == (int)EQ_GROUND_Y - 1 && ov_box.y1 == (int)EQ_GROUND_Y - 1 &&
+                             sq_box.x1 - sq_box.x0 > rest_box.x1 - rest_box.x0 && sq_box.y1 - sq_box.y0 < rest_box.y1 - rest_box.y0 &&
+                             ov_box.x1 - ov_box.x0 < rest_box.x1 - rest_box.x0 && ov_box.y1 - ov_box.y0 > rest_box.y1 - rest_box.y0,
+              "painted at blue's spot through eq_animals_fill: the squash is %d wide by %d high, the overshoot %d by %d, REST %d by %d, the lowest ink row 159 in both (%s)",
+              sq_box.x1 - sq_box.x0 + 1, sq_box.y1 - sq_box.y0 + 1, ov_box.x1 - ov_box.x0 + 1, ov_box.y1 - ov_box.y0 + 1, rest_box.x1 - rest_box.x0 + 1, rest_box.y1 - rest_box.y0 + 1,
+              painted_both ? "both painted" : "NOT painted");
+    }
+    // K.: through eq_animals_fill a gesture step of blue from place 0 to 1 paints the elephant where the whale was, and 1 to 2 still the elephant.
+    {
+        int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+        EqReactAll rr;
+        eq_react_clear(rr);
+        eq_react_kind(rr, 0, 0, 100, 0);
+        EqPageIn page = page_at(steps, 0);
+        EqAnimalsIn anim;
+        u32 idx[4] = { 0, 0, 0, 0 };
+        eq_animals_fill(anim, page, idx, rr, 150);
+        u32 before = anim.band[0].animal;
+        eq_react_turn(rr, 0, 0, 1, 1, 200);
+        idx[0] = 1;
+        eq_animals_fill(anim, page, idx, rr, 500);            // the pop is over: the elephant at its rest pose, painted
+        paint_scene(page, anim);
+        Box want;
+        bool found = false;
+        if (ink_box((u32)EQ_ELEPHANT, (u32)EQ_POSE_REST, want))
+            for (int i = 0; i < sink.count; ++i) { const Call& c = sink.calls[i]; if (!c.is_box && c.x == want.x0 && c.y == want.y0 && c.w == want.x1 - want.x0 + 1) found = true; }
+        u32 step1 = anim.band[0].animal;
+        eq_react_turn(rr, 0, 1, 2, 1, 600);
+        idx[0] = 2;
+        eq_animals_fill(anim, page, idx, rr, 900);
+        check("K.", before == (u32)EQ_WHALE && step1 == (u32)EQ_ELEPHANT && found && anim.band[0].animal == (u32)EQ_ELEPHANT,
+              "a gesture step of blue from place 0 to 1 changes the %s to the %s (its REST ink painted at its place: %s), 1 to 2 still the %s",
+              name_of(before), name_of(step1), found ? "yes" : "NO", name_of(anim.band[0].animal));
+    }
+    // F.: blue at HP 12 with a gain readout (a kind without gain) paints the elephant at its loop pose, not BIG.
+    {
+        int steps[4] = { STEP_FIRST[0], STEP_FIRST[1], STEP_FIRST[2], STEP_FIRST[3] };
+        static const u32 HP12_KINDS[4] = { EQ_HP12, EQ_BELL, EQ_BELL, EQ_HSHELF };
+        EqPageIn page = page_kinds(HP12_KINDS, steps, 0);
+        page.band[0].readout = EQ_READ_GAIN;
+        EqReactAll rr;
+        eq_react_clear(rr);
+        rr.band[0].phase = 2;
+        rr.band[0].strength = 2;
+        u32 idx[4] = { 2, 0, 0, 0 };
+        EqAnimalsIn anim;
+        eq_animals_fill(anim, page, idx, rr, 3000);
+        check("F.", anim.band[0].animal == (u32)EQ_ELEPHANT && anim.band[0].pose == eq_pose_of(rr.band[0]) && anim.band[0].pose != (u32)EQ_POSE_BIG,
+              "blue at HP 12 with a gain readout paints the %s at its loop pose %u, not BIG (%u)", name_of(anim.band[0].animal), anim.band[0].pose, (u32)EQ_POSE_BIG);
+    }
 }
 
 // F. NAME BIG: (D-15): every drawn animal whose kind has a gain has a BIG pose, REST drawn at 1.25 times; the others have none. Which
@@ -1872,6 +2096,7 @@ int main(int argc, char** argv) {
     checks_rabbit();
     checks_bird();
     checks_big();
+    checks_pop();
     checks_scene();
     checks_levels();
     checks_motion();

@@ -16,14 +16,17 @@
 //   EQ_T2  -30 dB   2,122,169   medium
 //   EQ_T3  -12 dB   16,856,984  big
 // the tick of the loop (D-10): rest, build, peak, settle at about 120 ms a frame; the display frame the fall-off counts in
-// (EQ_FRAME_MS, about 17 ms) and the most falls of one frame after a stall (EQ_DECAY_MOST); and the biggest word (EQ_LEVEL_MOST)
-// the compensation is worked on, so that a level stays below 2^30.
-enum { EQ_T1 = 267165, EQ_T2 = 2122169, EQ_T3 = 16856984, EQ_TICK_MS = 120, EQ_FRAME_MS = 17, EQ_DECAY_MOST = 8, EQ_LEVEL_MOST = 1 << 28 };
+// (EQ_FRAME_MS, about 17 ms) and the most falls of one frame after a stall (EQ_DECAY_MOST); the biggest word (EQ_LEVEL_MOST)
+// the compensation is worked on, so that a level stays below 2^30; and the pop of a new animal (D-16): a frame of the pop lasts
+// EQ_POP_MS (RESEARCH A8, a first value tuned on the unit), three frames in all: squash, overshoot, rest.
+enum { EQ_T1 = 267165, EQ_T2 = 2122169, EQ_T3 = 16856984, EQ_TICK_MS = 120, EQ_FRAME_MS = 17, EQ_DECAY_MOST = 8, EQ_LEVEL_MOST = 1 << 28,
+       EQ_POP_MS = 70 };
 
 // What the frame function knows of a band: the level word the audio thread handed over, and the band's settings.
 struct EqReactIn { u32 word, kind, gain, off; };
-// What a band's animal is doing: its level and strength, and its phase in the loop (0 rest, 1 build, 2 peak, 3 settle).
-struct EqReact { u32 level, strength, phase; };
+// What a band's animal is doing: its level and strength, and its phase in the loop (0 rest, 1 build, 2 peak, 3 settle); the index
+// of the kind last seen (seen: 1 once one has been), and the pop of a new animal: popping, from the ms pop_at.
+struct EqReact { u32 level, strength, phase, index, seen, pop_at, popping; };
 // tick_at: the ms the loops' next tick is due; started: 1 once a step has begun the clocks; frame_at: the ms the fall-off has
 // counted up to (it moves on by EQ_FRAME_MS for each fall).
 struct EqReactAll { EqReact band[4]; u32 tick_at, started, frame_at; };
@@ -46,8 +49,37 @@ static inline u32 eq_pose_of(const EqReact& r) {
 }
 
 static inline void eq_react_clear(EqReactAll& r) {
-    for (u32 b = 0; b < 4u; ++b) r.band[b].level = r.band[b].strength = r.band[b].phase = 0;
+    for (u32 b = 0; b < 4u; ++b)
+        r.band[b].level = r.band[b].strength = r.band[b].phase = r.band[b].index = r.band[b].seen = r.band[b].pop_at = r.band[b].popping = 0;
     r.tick_at = r.started = r.frame_at = 0;
+}
+
+// The kind a band is at, as the place in its list of kinds (the index of EQ_ROSTER), seen once a frame. The first sighting after a
+// clear only records it. Later, when the index is not the one recorded it is recorded now and, only when `by_gesture`, the new
+// animal pops in (D-16): the squash, the overshoot, the rest, and the loop begins again from rest. A load, a reset, a hold or the
+// page coming up changes the animal at once and never pops: eq.cpp's frame only ever calls this with 0.
+static inline void eq_react_kind(EqReactAll& r, u32 band, u32 index, u32 ms, u32 by_gesture) {
+    EqReact& a = r.band[band & 3u];
+    if (!a.seen) {
+        a.seen = 1;
+        a.index = index;
+        return;
+    }
+    if (a.index == index) return;
+    a.index = index;
+    if (by_gesture) {
+        a.popping = 1;
+        a.pop_at = ms;
+        a.phase = 0;
+    }
+}
+
+// The press+turn rule (D-16, RESEARCH OQ5), in one place: a step of a band's kind from the place `was` to the place `index`, by
+// `turns` press+turn steps this frame, pops when there was a turn and it moved: `was` to `index` with HP 6 to HP 12 pops too (the
+// kind changed, the animal did not), a turn held at the end of the list (index = was) and no turn at all never do. eq.cpp's
+// take_gestures is the one caller.
+static inline void eq_react_turn(EqReactAll& r, u32 band, u32 was, u32 index, int turns, u32 ms) {
+    eq_react_kind(r, band, index, ms, (turns != 0 && index != was) ? 1u : 0u);
 }
 
 // The factor of a cut (D-06): 10^(|g|/20) in 8 bits, entry h for h half dB of cut, 256 x 10^(h / 40) rounded, for h 0 to 24 (0 to
@@ -91,17 +123,28 @@ static inline void eq_react_step(EqReactAll& r, const EqReactIn* in, u32 ms) {
         r.band[b].level = now > level ? now : level;
         r.band[b].strength = eq_strength(r.band[b].level);
     }
+    for (u32 b = 0; b < 4u; ++b)                          // a pop is three frames of EQ_POP_MS; then the loop begins from rest
+        if (r.band[b].popping && (int)(ms - r.band[b].pop_at) >= 3 * (int)EQ_POP_MS) r.band[b].popping = 0;
     if ((int)(ms - r.tick_at) < 0) return;
-    for (u32 b = 0; b < 4u; ++b) r.band[b].phase = eq_next_phase(r.band[b].phase, r.band[b].strength);
+    for (u32 b = 0; b < 4u; ++b)
+        if (!r.band[b].popping) r.band[b].phase = eq_next_phase(r.band[b].phase, r.band[b].strength);   // a popping band stays at rest
     r.tick_at += (u32)EQ_TICK_MS;
     if ((int)(ms - r.tick_at) >= 0) r.tick_at = ms + (u32)EQ_TICK_MS;
 }
 
-// The pose a band's animal is in: the BIG pose (D-15) while its corner shows a gain readout and its kind has a gain (RESEARCH OQ4:
-// the animal stands still while it shows, the loop going on underneath); otherwise the loop's pose. A readout of a kind without a
-// gain, or a Q or type readout, leaves the animal at its size.
-static inline u32 eq_pose_now(const EqReact& r, u32 kind, u32 readout) {
+// The pose a band's animal is in, by precedence (RESEARCH Pattern 3; the effect off and a band off hide the animal in
+// eq_animals_fill): the BIG pose (D-15) while its corner shows a gain readout and its kind has a gain (RESEARCH OQ4: the animal
+// stands still while it shows, the loop and the pop going on underneath); then the pop (D-16): the squash for EQ_POP_MS, the
+// overshoot for the next, the rest for the third; otherwise the loop's pose. A readout of a kind without a gain, or a Q or type
+// readout, leaves the animal at its size.
+static inline u32 eq_pose_now(const EqReact& r, u32 kind, u32 readout, u32 ms) {
     if (readout == (u32)EQ_READ_GAIN && eq_has_gain(kind)) return (u32)EQ_POSE_BIG;
+    if (r.popping) {
+        int d = (int)(ms - r.pop_at);
+        if (d >= 0 && d < (int)EQ_POP_MS) return (u32)EQ_POSE_POP;
+        if (d >= 0 && d < 2 * (int)EQ_POP_MS) return (u32)EQ_POSE_POP + 1u;
+        if (d >= 0 && d < 3 * (int)EQ_POP_MS) return (u32)EQ_POSE_REST;
+    }
     return eq_pose_of(r);
 }
 
@@ -136,14 +179,13 @@ static inline u32 eq_animal_of(u32 band, u32 index) { return (u32)EQ_ROSTER[band
 // What each band's spot shows: its animal, its pose, and whether it is hidden. `page` holds each corner's kind, off bit and
 // readout, `index` each band's place in its list of kinds, `r` the reactions and `ms` the frame's clock. A band switched off by a
 // hold has no animal, whatever its corner shows (D-13); the effect switched off hides all four (D-14: eq_paint_animals); while a
-// corner shows a gain readout its band's animal, if its kind has a gain, stands in its BIG pose (D-15). Filled field by field:
-// no struct copy.
+// corner shows a gain readout its band's animal, if its kind has a gain, stands in its BIG pose (D-15); a new animal pops in
+// by `ms` (D-16). Filled field by field: no struct copy.
 static inline void eq_animals_fill(EqAnimalsIn& out, const EqPageIn& page, const u32* index, const EqReactAll& r, u32 ms) {
-    (void)ms;
     out.effect_off = page.effect_off;
     for (u32 b = 0; b < 4u; ++b) {
         out.band[b].animal = eq_animal_of(b, index[b]);
-        out.band[b].pose = eq_pose_now(r.band[b], page.band[b].kind, page.band[b].readout);
+        out.band[b].pose = eq_pose_now(r.band[b], page.band[b].kind, page.band[b].readout, ms);
         out.band[b].hidden = page.band[b].off ? 1u : 0u;
     }
 }

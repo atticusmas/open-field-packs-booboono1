@@ -243,6 +243,10 @@ class Pose:
     def dot(self, x, y, stroke='ink', opacity=1.0):
         self._add([([(x, y)], False)], stroke, None, opacity)
 
+    def shape(self, pts, closed=True, stroke='ink', fill=None, opacity=1.0):
+        """A shape of points the caller worked out (a trunk's outline, a mane): the points in design units, closed or not."""
+        self._add([(list(pts), closed)], stroke, fill, opacity)
+
     def device(self):
         """The shapes in device pixels from the anchor: [(subpaths, fill, stroke, opacity)]."""
         out = []
@@ -591,10 +595,107 @@ def bird(pose_no, k=1.0):
     return p
 
 
+ELEPHANT_SCALE = 0.6         # blue, huge: 0.6 to 1.5 times the whale's rest box (ANIM-02)
+ELEPHANT_TRUNK_DOWN = ((-34, 1), (-43, 10), (-38, 19))      # the trunk hanging: root, bend, tip (design units)
+ELEPHANT_TRUNK_UP = ((-34, -1), (-45, -3), (-41, -26))      # the trunk raised to trumpet
+ELEPHANT_LIFT = {'build': {1: 0.30, 2: 0.40, 3: 0.50}, 'peak': {1: 0.70, 2: 0.85, 3: 1.00}, 'settle': {1: 0.30, 2: 0.40, 3: 0.50}}
+
+
+def quadruped_legs(p, xs, top, bottom, w):
+    """Legs as outlined rectangles of width w at the left edges xs, from top to bottom, drawn first: the body's fill takes away
+    the part of them inside it."""
+    for x in xs:
+        p.shape(rect(x, top, x + w, bottom), True, 'ink', 'black')
+
+
+def elephant(pose_no, k=1.0):
+    """The elephant, our own drawing in board O's line style: facing left, black fill and an outline, the ear's inner line and the
+    toes in the band's colour. It trumpets (D-03): BUILD the trunk half raised, PEAK the trunk up with sound arcs from its tip,
+    SETTLE the trunk coming down, the arcs fainter; the strength is the trunk's height and the arcs, 1, 2, 3 (D-09). The feet
+    stay where they are."""
+    p = Pose(ELEPHANT_SCALE * k)
+    phase, st = loop_of(pose_no)
+    lift = ELEPHANT_LIFT[phase][st] if phase else 0.0
+    quadruped_legs(p, (-16, -8, 6, 14), 8, 20, 6)
+    p.path('M24,-4 L28,9')                                   # the tail
+    root, bend, tip = [(lerp(a[0], b[0], lift), lerp(a[1], b[1], lift)) for a, b in zip(ELEPHANT_TRUNK_DOWN, ELEPHANT_TRUNK_UP)]
+    p.shape(tube(qbez(root, bend, tip), 5.0, 3.6), True, 'ink', 'black')     # the trunk, behind the head
+    p.ellipse(0, 0, 24, 14, 0.0, 'ink', 'black')             # the body
+    p.circle(-26, -4, 10, 'ink', fill='black')               # the head
+    p.ellipse(-20, -3, 6, 9, 0.0, 'ink', 'black')            # the ear
+    p.circle(-29, -7, 1.0)                                   # the eye
+    p.path('M-20,-8 Q-17,-3 -20,3', 'accent')               # the ear's inner line
+    for x in (-13, -5, 9, 17):                               # the toes
+        p.path('M%g,16 V18.5' % x, 'accent')
+    if phase in ('peak', 'settle'):
+        arcs_at(p, tip[0], tip[1], st, 1.0 if phase == 'peak' else 0.6)
+    return p
+
+
+def qbez(p0, c, p1, n=16):
+    """n + 1 points along the quadratic curve p0, c, p1."""
+    return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * c[0] + t * t * p1[0], (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * c[1] + t * t * p1[1])
+            for t in [k / float(n) for k in range(n + 1)]]
+
+
+def tube(pts, w0, w1):
+    """The outline (closed, one round cap at the end) of a tube of width w0 at the first point to w1 at the last, along pts:
+    for a trunk, a neck, a tail drawn as a body with black fill."""
+    n = len(pts)
+    left, right = [], []
+    tx = ty = 0.0
+    for i, (x, y) in enumerate(pts):
+        a, b = pts[max(i - 1, 0)], pts[min(i + 1, n - 1)]
+        tx, ty = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(tx, ty) or 1.0
+        tx, ty = tx / length, ty / length
+        w = lerp(w0, w1, i / float(n - 1)) / 2.0
+        left.append((x - ty * w, y + tx * w))
+        right.append((x + ty * w, y - tx * w))
+    ex, ey = pts[-1]
+    cap = [(ex + tx * w1 / 2.0, ey + ty * w1 / 2.0)]
+    return left + cap + right[::-1]
+
+
+def rect(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def arcs_at(p, cx, cy, count, opacity=1.0, first=5.0, step=4.0, a0=85.0, a1=135.0):
+    """`count` sound arcs in the band's colour round (cx, cy), each a little wider than the last (1 to 3 by strength)."""
+    for i in range(count):
+        r = first + step * i
+        p.shape(arc(cx - r, cx + r, cy - r, cy + r, a0, a1), False, 'accent', None, opacity)
+
+
+# The pop (D-16): the rest pose drawn again at SQUASH or OVERSHOOT, about the feet of a ground animal and the anchor of a flier.
+SQUASH, OVERSHOOT = 10, 11
+POP_SCALE = {SQUASH: (1.15, 0.75), OVERSHOOT: (0.92, 1.12)}
+
+
+def squashed(pose, sx, sy, fy):
+    """The pose with every point moved to x * sx, fy + (y - fy) * sy (design units): the outline weight stays a device pixel count."""
+    out = Pose(pose.s)
+    out.shapes = [([([(x * sx, fy + (y - fy) * sy) for x, y in pts], closed) for pts, closed in subs], fill, stroke, opacity)
+                  for subs, fill, stroke, opacity in pose.shapes]
+    return out
+
+
+def lowest(pose):
+    """The lowest design y of the pose's shapes (not its shadow): where a ground animal's feet are."""
+    return max(y for subs, fill, stroke, opacity in pose.shapes if stroke != 'shadow' for pts, closed in subs for x, y in pts)
+
+
 # animal -> function(pose number) -> Pose or None (a pose not yet drawn). `shift` is the REST row shift of a ground animal. The
 # BIG pose (D-15) is the REST pose again at BIG_SCALE times, only for the animals of GAIN_ANIMALS.
 def drawing(animal, pose_no, shift=0):
     k = 1.0
+    if pose_no in POP_SCALE:                             # the pop: the rest pose squashed or overshot about its feet (D-16)
+        rest = drawing(animal, 0, shift)
+        if rest is None:
+            return None
+        sx, sy = POP_SCALE[pose_no]
+        return squashed(rest, sx, sy, 0.0 if animal in FLIERS else lowest(rest))
     if pose_no == BIG:
         if animal not in GAIN_ANIMALS:
             return None
@@ -603,6 +704,8 @@ def drawing(animal, pose_no, shift=0):
         return None
     if animal == 'whale':
         return whale(pose_no, k)
+    if animal == 'elephant':
+        return elephant(pose_no, k)
     if animal == 'tiger':
         return tiger(pose_no, k)
     if animal == 'rabbit':
@@ -651,15 +754,17 @@ def main():
             pose = drawing(animal, q, shift)
             layers[q] = rasterise(pose) if pose else None
             shifts[q] = shift
-            if q == BIG and ground and layers[q] and layers[q]['ink']:
+            if (q == BIG or q in POP_SCALE) and ground and layers[q] and layers[q]['ink']:
                 c0, r0, w, h, rows = layers[q]['ink']
-                shifts[q] = r0 + h - 1               # the bigger animal's feet are on the same row too
+                shifts[q] = r0 + h - 1               # the bigger animal's and the squashed one's feet are on the same row too
             if q == BIG and layers[q]:
                 dx = BIG_DX.get(animal, 0)
                 layers[q] = {n: (None if m is None else (m[0] + dx,) + m[1:]) for n, m in layers[q].items()}
         has_big = layers[BIG] is not None
         assert has_big == (animal in GAIN_ANIMALS and layers[0] is not None), \
             "%s: a BIG pose exists exactly for the drawn animals whose kind has a gain" % animal
+        assert all((layers[q] is not None) == (layers[0] is not None) for q in POP_SCALE), \
+            "%s: both pop poses (squash and overshoot) exist exactly for the drawn animals (D-16)" % animal
         lift = WHALE_LIFT if animal == 'whale' else 0
         foot.append(GROUND_ROW - lift if ground else FLY_Y)
         for q in range(POSES):

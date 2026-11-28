@@ -474,6 +474,7 @@ static void take_gestures(u32 p, u32 ms) {
         if (p >= (u32)PLACES || (gain == 0 && kind == 0 && clicks == 0)) continue;
         u32 w = keeps.mine[p][b];
         u32 t = held((int)w_type(w) + kind, 0, OFFERED[b] - 1u);
+        eq_react_turn(animals, b, w_type(w), t, kind, ms);   // a press+turn step that moves the kind pops the new animal in (D-16)
         u32 kind_now = (u32)OFFERS[b][t];                // the kind after this frame's press and turn
         u32 g = eq_gain_after(kind_now, w_gain(w), gain);   // D-13: a kind without gain keeps the gain it has
         u32 q = (w_q(w) + clicks) & 3u;
@@ -607,10 +608,13 @@ extern "C" void eq_frame(const Op1fFrame* now) {
             eq_readout_clear(readouts.band[b]);
         }
     }
+    take_holds(shown, now->ms);
+    take_gestures(shown, now->ms);
     if (shown < (u32)PLACES) {                           // the animals follow the place whose page is up
         EqReactIn in[BANDS];
         for (u32 b = 0; b < (u32)BANDS; ++b) {
             u32 w = keeps.mine[shown][b];
+            eq_react_kind(animals, b, w_type(w), now->ms, 0);   // a load, a reset, a hold or a page coming up swaps the animal quietly
             in[b].word = levels[shown][b];
             in[b].kind = kind_at(b, w);
             in[b].gain = w_gain(w);
@@ -625,8 +629,6 @@ extern "C" void eq_frame(const Op1fFrame* now) {
         }
         if (++tuning.frames >= 256u) say_levels(shown);
     }
-    take_holds(shown, now->ms);
-    take_gestures(shown, now->ms);
     for (u32 p = 0; p < (u32)PLACES; ++p)
         if ((keeps.to_write >> p) & 1u)
             if (write_place(p) == 0) keeps.to_write &= ~(1u << p);
