@@ -439,6 +439,8 @@ static void glide_run(bool fades, bool sine, FILE* raw, u32* sum, double* step, 
 static const u32 EQ_V9_FADE_SUM = 0xd7f52b74u;
 static const u32 EQ_V9_FADE_LEVELS = 0x63f8ec29u;
 static const u32 EQ_V9_NOFADE_SUM = 0x28c073b4u;
+// And glide_run's noise with fades (blue's kind changing while every corner moves), made the same way: 0xbd1b8fd0.
+static const u32 EQ_V9_GLIDE_SUM = 0xbd1b8fd0u;
 
 // Runs the EQ and, beside it, the reference in doubles band by band (held at twice full scale between two bands that run,
 // as eq_block holds it). In each block the level of every band is compared with the most |out - in| of the reference over
@@ -1049,6 +1051,18 @@ int main() {
         glide_run(false, false, 0, &sum, &step, &most);
         std::snprintf(what, sizeof what, "S. knobs moving, no fade: output checksum %08x, version 9's %08x", sum, EQ_V9_NOFADE_SUM);
         verdict(what, sum != EQ_V9_NOFADE_SUM, 0, "differ");
+    }
+
+    // T. Moving knobs with fades. The two filters of a band trade places at a fade start and nothing else changes, so with every
+    // corner moving and blue's kind changing the sound is still version 9's bit for bit (the old kind's filter follows the
+    // moving knobs through the fade, as in version 9; the hold of it was tried and not taken, CONTEXT.md "Smoothing").
+    {
+        char what[200];
+        u32 sum, most;
+        double step;
+        glide_run(true, false, 0, &sum, &step, &most);
+        std::snprintf(what, sizeof what, "T. glide_run noise, fades (knobs moving): checksum %08x, version 9's %08x", sum, EQ_V9_GLIDE_SUM);
+        verdict(what, sum != EQ_V9_GLIDE_SUM, 0, "differ");
     }
 
     std::printf("%d failure(s)\n", failures);
