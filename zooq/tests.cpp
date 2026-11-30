@@ -385,7 +385,7 @@ static FadeSum fade_sum() {
 // bits over every output sample of both sides in order, and raw (when not 0) gets those samples block by block as 32-bit
 // words, 64 left and then 64 right. On a sine of 0.3 of full scale at 220 Hz, the same on both sides: *step is the largest
 // frame-to-frame step of the left side after block 20, as a fraction of full scale. Either way *most is the most sections
-// worked out in one block. fades false keeps blue at HP24 throughout (the corners move, no kind changes).
+// worked out in one block after block 0. fades false keeps blue at HP24 throughout (the corners move, no kind changes).
 static void glide_run(bool fades, bool sine, FILE* raw, u32* sum, double* step, u32* most) {
     static Eq e;
     u32 keep = rng, h = 2166136261u, worst = 0;
@@ -402,7 +402,7 @@ static void glide_run(bool fades, bool sine, FILE* raw, u32* sum, double* step, 
         }
         u32 before = eq_worked;
         eq_block(e, l, rr, 64, set, b == 0);
-        if (eq_worked - before > worst) worst = eq_worked - before;
+        if (b > 0 && eq_worked - before > worst) worst = eq_worked - before;   // block 0 starts fresh: every filter at once
         for (int side = 0; side < 2; ++side)
             for (int i = 0; i < 64; ++i) h = fade_fnv(h, (u32)(side ? rr[i] : l[i]));
         if (raw) { fwrite(l, 4, 64, raw); fwrite(rr, 4, 64, raw); }
@@ -426,6 +426,10 @@ static const u32 EQ_V9_FADE_LEVELS = 0x63f8ec29u;
 static const u32 EQ_V9_NOFADE_SUM = 0x28c073b4u;
 // And glide_run's noise with fades (blue's kind changing while every corner moves), made the same way: 0xbd1b8fd0.
 static const u32 EQ_V9_GLIDE_SUM = 0xbd1b8fd0u;
+// With pacing a filter only moved by a glide waits while its block has no room (eq_filt_paced, EQ_WORK_MOST sections), so
+// with the knobs moving the sound is no longer version 9's: these are the paced sound's, made by the routines above with pacing.
+static const u32 EQ_PACED_NOFADE_SUM = 0xe4f31846u;
+static const u32 EQ_PACED_GLIDE_SUM = 0x23427edau;
 
 // Runs the EQ and, beside it, the reference in doubles band by band (held at twice full scale between two bands that run,
 // as eq_block holds it). In each block the level of every band is compared with the most |out - in| of the reference over
@@ -1034,8 +1038,10 @@ int main() {
         verdict(what, r.over + (r.starts != 42u), 0, "faults");
         u32 sum, most; double step;
         glide_run(false, false, 0, &sum, &step, &most);
-        std::snprintf(what, sizeof what, "S. knobs moving, no fade: output checksum %08x, version 9's %08x", sum, EQ_V9_NOFADE_SUM);
-        verdict(what, sum != EQ_V9_NOFADE_SUM, 0, "differ");
+        std::snprintf(what, sizeof what, "S. knobs moving, no fade: output checksum %08x, paced %08x (version 9's %08x)", sum, EQ_PACED_NOFADE_SUM, EQ_V9_NOFADE_SUM);
+        verdict(what, sum != EQ_PACED_NOFADE_SUM, 0, "differ");
+        std::snprintf(what, sizeof what, "S. knobs moving, no fade: most sections worked out in a block %u (room %d)", most, (int)EQ_WORK_MOST);
+        verdict(what, most > (u32)EQ_WORK_MOST, 0, "over");
     }
 
     // T. Moving knobs with fades. The two filters of a band trade places at a fade start and nothing else changes, so with every
@@ -1046,8 +1052,9 @@ int main() {
         u32 sum, most;
         double step;
         glide_run(true, false, 0, &sum, &step, &most);
-        std::snprintf(what, sizeof what, "T. glide_run noise, fades (knobs moving): checksum %08x, version 9's %08x", sum, EQ_V9_GLIDE_SUM);
-        verdict(what, sum != EQ_V9_GLIDE_SUM, 0, "differ");
+        std::snprintf(what, sizeof what, "T. glide_run noise, fades (knobs moving): checksum %08x, paced %08x (version 9's %08x)", sum, EQ_PACED_GLIDE_SUM, EQ_V9_GLIDE_SUM);
+        verdict(what, sum != EQ_PACED_GLIDE_SUM, 0, "differ");
+        std::printf("T. glide_run with fades: most sections worked out in a block %u (room %d; a new kind's filter is worked out at once)\n", most, (int)EQ_WORK_MOST);
     }
 
     // U. The sections a block filtered (Eq.ran), counted in eq_block before a fade's count moves on, so a fade's last block counts

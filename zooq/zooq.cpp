@@ -598,7 +598,21 @@ static void paint(void* canvas, u32 where, u32 how, u32 ms) {
     eq_paint_animals(sink, anim);
 }
 
-static struct { u32 said, lines; } page;
+static struct { u32 said, lines, stood, refusal_said; } page;
+
+// The page stands in as the base's blank page, which the pack paints itself: so the base paints no title (the effect's name)
+// at its top. Asked at every frame until the base takes it (it answers 1), once a start; a refusal is said once, and the
+// page then shows the base's blank page with the name on it, as before.
+static void stand_in() {
+    if (page.stood) return;
+    if (op1f_page_stand_in(&op1f_card_zooq, ASK, 0)) {
+        page.stood = 1;
+        op1f_log(3, LOG_FILE, 11, "zooq: its page stands in as the base's blank page, painted by the pack, with no title");
+    } else if (!page.refusal_said) {
+        page.refusal_said = 1;
+        op1f_log(2, LOG_FILE, 12, "zooq: the base did not take its page; T3 shows the base's blank page with its name");
+    }
+}
 
 // A line when the page comes onto the screen or goes, or the effect is switched on or off under it: the first 16.
 static void say_page(u32 how, u32 where) {
@@ -646,6 +660,7 @@ static void say_cost() {
 extern "C" void zooq_frame(const Op1fFrame* now) OP1F_NAMED("zooq_frame");
 extern "C" void zooq_frame(const Op1fFrame* now) {
     if (now->bytes < (u32)FRAME_LEVEL_4) return;
+    stand_in();
     if (!keeps.started) {
         keeps.started = 1;
         for (u32 p = 0; p < (u32)PLACES; ++p)
