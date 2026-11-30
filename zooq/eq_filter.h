@@ -185,6 +185,17 @@ static inline void eq_in(int* x, u32 n) {
     for (u32 i = 0; i < n; ++i) x[i] >>= EQ_HEAD;
 }
 
+// eq_silent and eq_in in one pass: 1 when the block came in as exact silence.
+static inline u32 eq_silent_in(int* x, u32 n) {
+    int any = 0;
+    for (u32 i = 0; i < n; ++i) {
+        int v = x[i];
+        any |= v;
+        x[i] = v >> EQ_HEAD;
+    }
+    return any == 0;
+}
+
 // Back to Q1.31, held at full scale.
 static inline void eq_out(int* x, u32 n) {
     for (u32 i = 0; i < n; ++i) {
@@ -464,6 +475,7 @@ struct Eq {
     int ref[EQ_METER_N];                                 // a band's input at the frames metered
     u32 window[EQ_BANDS];                                // the most of each band's peaks over the window being gathered
     u32 window_n;                                        // the blocks of that window gone by
+    u32 turn;                                            // the band whose filters are looked at first this block (eq_filt_paced)
 };
 
 static inline u32 eq_glide(u32 at, u32 to, int most) {
@@ -492,6 +504,28 @@ static inline void eq_filt_cached(EqFilt& f, u32* at, u32 kind, u32 pos, u32 rpo
     at[1] = pos;
     at[2] = rpos;
     at[3] = gpos;
+}
+
+// The sections a filter of a kind has, before it is worked out.
+static inline u32 eq_sections_of_kind(u32 kind) {
+    if (kind == EQ_OFF) return 0u;
+    if (!eq_is_cut(kind)) return 1u;
+    u32 slope = (kind - 1u) & 3u;
+    return slope == 0u ? 1u : slope;
+}
+
+// Pacing: a filter whose kind is the one it was worked out for, only moved by a glide, is worked out again only while the
+// block has room, EQ_WORK_MOST sections (the first one looked at always fits); else it keeps last block's coefficients and
+// waits. A filter of a new kind, or never worked out, is worked out at once and uses up room too. 1 when it waited.
+enum { EQ_WORK_MOST = 4 };
+
+static inline u32 eq_filt_paced(EqFilt& f, u32* at, u32 kind, u32 pos, u32 rpos, u32 gpos, u32& room) {
+    if (at[0] == kind && at[1] == pos && at[2] == rpos && at[3] == gpos) return 0;
+    u32 cost = eq_sections_of_kind(kind);
+    if (at[0] == kind && cost > room && room < (u32)EQ_WORK_MOST) return 1;
+    eq_filt_cached(f, at, kind, pos, rpos, gpos);
+    room = cost < room ? room - cost : 0u;
+    return 0;
 }
 
 // The band's two filters change places, each with its key: at a fade start the kind that played becomes the old kind. They
@@ -541,7 +575,7 @@ static inline void eq_clear(Eq& e) {
     }
     e.fader = EQ_BANDS;
     for (u32 i = 0; i < (u32)EQ_BANDS; ++i) e.peak[i] = e.window[i] = 0;
-    e.meter_at = e.meter_cycles = e.window_n = e.ran = 0;
+    e.meter_at = e.meter_cycles = e.window_n = e.ran = e.turn = 0;
     for (u32 i = 0; i < (u32)EQ_METER_N; ++i) e.ref[i] = 0;
 }
 
@@ -668,8 +702,9 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
     e.ran = 0;                                           // counted below, before a fade's count moves on: its last block counts both kinds
     u32 meter = n == 64u, off = e.meter_at & 3u;
     if (meter) ++e.meter_at;
-    u32 any = 0;
-    for (u32 i = 0; i < (u32)EQ_BANDS; ++i) {
+    u32 any = 0, room = EQ_WORK_MOST, waited = EQ_BANDS;
+    for (u32 j = 0; j < (u32)EQ_BANDS; ++j) {           // from e.turn round: a band that waited goes first next block
+        u32 i = (e.turn + j) & (u32)(EQ_BANDS - 1);
         EqBand& b = e.band[i];
         b.pos = eq_glide(b.pos, eq_set_pos(set[i]), 1 << 30);
         b.rpos = eq_glide(b.rpos, set[i].q << 8, EQ_Q_GLIDE_MOST);
@@ -681,17 +716,18 @@ static void eq_block(Eq& e, int* left, int* right, u32 n, const EqSet* sets, u32
         b.idle = idle;
         if ((b.type == (u32)EQ_OFF && !fading) || idle) continue;
         any = 1;
-        eq_filt_cached(b.c, b.c_at, b.type, b.pos, b.rpos, b.gpos);
-        if (fading) eq_filt_cached(b.o, b.o_at, b.old_type, b.pos, b.rpos, b.gpos);
+        u32 wait = eq_filt_paced(b.c, b.c_at, b.type, b.pos, b.rpos, b.gpos, room);
+        if (fading) wait |= eq_filt_paced(b.o, b.o_at, b.old_type, b.pos, b.rpos, b.gpos, room);
+        if (wait && waited == (u32)EQ_BANDS) waited = i;
         e.ran += eq_sections_of(b.c);
         if (fading) e.ran += eq_sections_of(b.o);
     }
+    e.turn = waited < (u32)EQ_BANDS ? waited : (e.turn + 1u) & (u32)(EQ_BANDS - 1);
     if (set_up) *set_up = eq_cycles();
     if (!any) return;                                    // all off: the sound goes out bit for bit as it came
     for (u32 side = 0; side < 2u; ++side) {
         int* x = side ? right : left;
-        u32 silent = eq_silent(x, n);
-        eq_in(x, n);
+        u32 silent = eq_silent_in(x, n);
         u32 last = EQ_BANDS;
         for (u32 i = 0; i < (u32)EQ_BANDS; ++i) {
             EqBand& b = e.band[i];

@@ -24,7 +24,7 @@ op1f_card_zooq_level:
 .global op1f_card_zooq
 .type op1f_card_zooq, STT_OBJECT
 op1f_card_zooq:
-    .long 0x44524143, 64, 10, 12
+    .long 0x44524143, 64, 10, 14
     .ascii "zooq"
     .fill 12, 1, 0
     .long zooq_frame
