@@ -18,4 +18,4 @@ From the top of this repository: `python3.12 -I build.py --open-field ~/open-fie
 
 ## Tried
 
-Emulator only. Nothing has run on a unit yet.
+Version 1 (stage 1) ran on a unit on 2026-12-03, with base 54 (open-field 0.36), 8 tracks and the owner's other packs. The hook ran 27,556 times, the same number as 8 tracks counted blocks at its own call, at 2,756 to 2,758 in a full 4 seconds of play (689 a second). It ran only while the tape moved. No crash. One late audio block was logged while the tape and a synth played; its cause is not known. The sound was not compared by a measurement on the unit, only in the emulator.
