@@ -4,8 +4,8 @@ My packs for the OP-1 Field, for [open-field](https://github.com/LaP0573/open-fi
 
 | Pack | What it does | Version | State | File |
 | --- | --- | --- | --- | --- |
-| [zooq](zooq/README.md) | A four-band EQ, one band on each knob, with animals | 14 | on my unit | [`zooq.pack`](zooq.pack) |
-| [insert](insert/README.md) | An insert FX slot for tape tracks 1-4 | 1 | stage 1 of 3: a hook that changes nothing. Emulator only | not yet |
+| [zooq](zooq/README.md) | A four-band EQ, one band on each knob, with animals | 14 | not stable: on my unit, possible underruns not settled | [`zooq.pack`](zooq.pack) |
+| [insert](insert/README.md) | An insert FX slot for tape tracks 1-4 | 1 | not stable: stage 1 of 3, a hook that changes nothing. Emulator only | not yet |
 
 ## Install
 
@@ -13,7 +13,7 @@ Copy a `.pack` file into the unit's `packs` folder in disk mode, leave disk mode
 
 ## Layout
 
-A folder per pack holds its source and `recipe.json`. Finished packs are at the top. Branch `main` is work in progress; `stable` has only packs tried on a unit as finished files.
+A folder per pack holds its source and `recipe.json`. Finished packs are at the top. Branch `main` is work in progress. Nothing is stable yet; a `stable` branch comes with the first pack that is.
 
 ## Build
 
