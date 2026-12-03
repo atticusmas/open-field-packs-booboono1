@@ -1,0 +1,27 @@
+{
+  "about": "Stage 1 of a per-track insert slot: a hook at the tape mixer that counts and leaves the sound alone.",
+  "name": "insert",
+  "version": 1,
+  "interface": 1,
+  "build": "build_track_insert",
+  "sources": [
+    "~/open-field-projects/track-insert/insert.s",
+    "~/open-field-projects/track-insert/insert.cpp",
+    "~/open-field-projects/track-insert/insert_card.s",
+    "~/open-field-projects/track-insert/insert_table.s"
+  ],
+  "works_with": [],
+  "serves": [],
+  "exports": [],
+  "pictures": [],
+  "card": {
+    "level": 1,
+    "frame": "insert_frame",
+    "pick": null,
+    "pictures": false
+  },
+  "marks": [],
+  "named": true,
+  "sum": true,
+  "path": null
+}
