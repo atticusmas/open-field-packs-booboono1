@@ -5,7 +5,7 @@ My packs for the OP-1 Field, for [open-field](https://github.com/LaP0573/open-fi
 | Pack | What it does | Version | State | File |
 | --- | --- | --- | --- | --- |
 | [zooq](zooq/README.md) | A four-band EQ, one band on each knob, with animals | 14 | not stable: on my unit, possible underruns not settled | [`zooq.pack`](zooq.pack) |
-| [insert](insert/README.md) | An insert FX slot for tape tracks 1-4 | 1 | not stable: stage 1 of 3, a hook that changes nothing. Ran once on my unit | not yet |
+| [insert](insert/README.md) | An insert FX slot for tape tracks 1-4 | 2 | not stable: stage 2 of 3, half level for one track. Stage 1 ran on my unit, stage 2 only in the emulator | not yet |
 
 ## Install
 
