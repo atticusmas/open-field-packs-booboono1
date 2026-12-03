@@ -1,0 +1,10 @@
+# Built packs and local build output
+out/
+build/
+*.o
+# Never commit unit logs, firmware or compiled listings
+*.zip
+*.ldr
+*.bin
+*.lst
+.DS_Store
