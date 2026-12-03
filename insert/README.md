@@ -14,11 +14,7 @@ One jump at the entry of the tape mixer, 0x8f01f4e0, which the tape driver calls
 
 ## Build
 
-From an open-field checkout with its toolchain (`PROJECT` is this folder; the tools do not overwrite, and the recipe names its sources by absolute path):
-
-    python3.12 -I tools/table_build.py --profile PROJECT/profile.json --table insert_table.s --out PROJECT/insert_table.s
-    python3.12 -I tools/pack_build.py card --recipe PROJECT/recipe.json --out PROJECT/insert_card.s
-    python3.12 -I tools/pack_build.py build3 --recipe PROJECT/recipe.json --profile PROJECT/profile.json --out PROJECT/out/insert.pack
+From the top of this repository: `python3.12 -I build.py --open-field ~/open-field insert`. The probe is not built by it.
 
 ## Tried
 

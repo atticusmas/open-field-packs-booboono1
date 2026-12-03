@@ -5,10 +5,10 @@
   "interface": 1,
   "build": "build_track_insert",
   "sources": [
-    "~/open-field-projects/track-insert/insert.s",
-    "~/open-field-projects/track-insert/insert.cpp",
-    "~/open-field-projects/track-insert/insert_card.s",
-    "~/open-field-projects/track-insert/insert_table.s"
+    "insert/insert.s",
+    "insert/insert.cpp",
+    "insert/insert_card.s",
+    "insert/insert_table.s"
   ],
   "works_with": [],
   "serves": [],

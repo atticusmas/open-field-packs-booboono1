@@ -15,7 +15,7 @@
  "image": [],
  "tables": [
   {
-   "file": "insert_table.s",
+   "file": "insert/insert_table.s",
    "part": "insert",
    "symbol": "op1f_boot_table",
    "entries": [

@@ -5,10 +5,10 @@
   "interface": 1,
   "build": "build_track_probe",
   "sources": [
-    "~/open-field-projects/track-insert/insert.s",
-    "~/open-field-projects/track-insert/probe/probe.cpp",
-    "~/open-field-projects/track-insert/probe/probe_card.s",
-    "~/open-field-projects/track-insert/insert_table.s"
+    "insert/insert.s",
+    "insert/probe/probe.cpp",
+    "insert/probe/probe_card.s",
+    "insert/insert_table.s"
   ],
   "works_with": [],
   "serves": [],

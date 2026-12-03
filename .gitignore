@@ -1,0 +1,12 @@
+# Built output, and anything of a unit or its firmware. Finished packs are kept at the top only.
+out/
+build/
+*.ldr
+*.tfw
+*.zip
+*.o
+*.pack
+!/*.pack
+.DS_Store
+__pycache__/
+.planning/

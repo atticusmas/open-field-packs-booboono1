@@ -1,0 +1,22 @@
+# open-field packs
+
+My packs for the OP-1 Field, for [open-field](https://github.com/LaP0573/open-field) on OS 1.7.3. Unofficial: not affiliated with Teenage Engineering. Nothing of the firmware is in this repository.
+
+| Pack | What it does | Version | State | File |
+| --- | --- | --- | --- | --- |
+| [zooq](zooq/README.md) | A four-band EQ, one band on each knob, with animals | 14 | on my unit | [`zooq.pack`](zooq.pack) |
+| [insert](insert/README.md) | An insert FX slot for tape tracks 1-4 | 1 | stage 1 of 3: a hook that changes nothing. Emulator only | not yet |
+
+## Install
+
+Copy a `.pack` file into the unit's `packs` folder in disk mode, leave disk mode and restart. If one acts up, hold Help while switching on: the unit starts without packs.
+
+## Layout
+
+A folder per pack holds its source and `recipe.json`. Finished packs are at the top. Branch `main` is work in progress; `stable` has only packs tried on a unit as finished files.
+
+## Build
+
+    python3.12 -I build.py --open-field ~/open-field zooq
+
+`--keep` also writes the pack at the top, for a pack tried on a unit. `--make` rewrites tables and cards. The build commands inside `zooq/` and its notes are from its old repository: use `build.py`.

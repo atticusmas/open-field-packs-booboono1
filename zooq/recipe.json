@@ -5,8 +5,8 @@
   "interface": 1,
   "build": "build_zooq",
   "sources": [
-    "~/open-field-projects/zooq/zooq.cpp",
-    "~/open-field-projects/zooq/zooq_card.s"
+    "zooq/zooq.cpp",
+    "zooq/zooq_card.s"
   ],
   "works_with": [],
   "serves": [],
