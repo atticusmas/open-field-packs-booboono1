@@ -1,0 +1,6 @@
+*.pack
+*.ldr
+*.tfw
+out/
+.DS_Store
+__pycache__/

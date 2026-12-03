@@ -1,0 +1,27 @@
+{
+  "about": "Emulator check of the hook's point; not for a unit.",
+  "name": "probe",
+  "version": 1,
+  "interface": 1,
+  "build": "build_track_probe",
+  "sources": [
+    "~/open-field-projects/track-insert/insert.s",
+    "~/open-field-projects/track-insert/probe/probe.cpp",
+    "~/open-field-projects/track-insert/probe/probe_card.s",
+    "~/open-field-projects/track-insert/insert_table.s"
+  ],
+  "works_with": [],
+  "serves": [],
+  "exports": [],
+  "pictures": [],
+  "card": {
+    "level": 1,
+    "frame": "insert_frame",
+    "pick": null,
+    "pictures": false
+  },
+  "marks": [],
+  "named": true,
+  "sum": true,
+  "path": null
+}
