@@ -1,7 +1,7 @@
 {
   "about": "Stage 2 of a per-track insert slot: one tape track of 1 to 4 at half its level, picked in the settings.",
   "name": "insert",
-  "version": 2,
+  "version": 3,
   "interface": 1,
   "build": "build_track_insert",
   "sources": [
