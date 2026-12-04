@@ -1,0 +1,81 @@
+# insert: where the work stands
+
+Read this first in a new session, then `README.md` (this folder) and the top `README.md`. Written 2026-12-04.
+
+## The goal (The owner's words, condensed)
+
+An open-field pack for his OP-1 Field (OS 1.7.3): an insert FX slot on tape tracks, like a slot in a DAW's FX chain. Stages: (1) a hook that does nothing, (2) halve one track's level, (3) a slot with one simple effect (a low-pass) plus a page to pick track and amount, made so other effects are easy to add. Stop after each stage so he can test on the unit. Explain terms before using them; report user experience and technical accuracy separately. TimeShaper is not a priority. Tracks 5-8 need a change to Faust's "8 tracks"; left for later.
+
+**All three stages are built.** Version 5 (stage 3) is on his unit, started without errors, and its page works there; its full test was interrupted by a ZooQ/fx train bug (below), which turned out not to be insert's.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| This pack | `~/open-field-projects/open-field-packs/insert/` |
+| The repo | private `booboono1/open-field-packs`, branch `main` (no `stable` yet: the owner says nothing is stable) |
+| Build | from the repo's top: `python3.12 -I build.py --open-field ~/open-field insert` (`--make` rewrites the card and table; `--keep` puts the pack at the top, only for a pack tried on a unit) |
+| Tools of this work | `insert/tools/` (below) |
+| Old copy, superseded | `~/open-field-projects/track-insert` (stage 1 only; can be deleted) |
+| Upstream | `~/open-field` is a checkout of LaP0573/open-field (never push there). Faust's packs: LaP0573/open-field-packs |
+| Emulator | `~/open-field/emulator` (op1emu), the owner's own firmware image `~/open-field/unit/install-folder/open-field-os.ldr`, stock image `~/open-field/emulator/disk/upgrade/firmware/blackfin/bin/os.ldr` (SHA-256 `d134eb1a...`) |
+| ZooQ bug handoff | `~/open-field-projects/zooq-fx-train-tape-switch-bug.md` |
+
+## How it works (short)
+
+- One jump at the entry of the tape mixer `0x8f01f4e0` (its one caller is `0x11a0829a`, which "8 tracks" redirects, so both run). At that point the resampler has written each track's output (from `0x8f01e3ec(0)`: 128 words a track, left then right; the base depends on a mode word, so it is asked every block) and the stereo sums `0x119027a0` / `0x119028a0`, which are exactly the saturated sum of the four outputs (proven bit for bit on the emulator, 14,206 blocks). Outputs are after level and pan.
+- Mix: cheap path `sum += wet - dry`; when any sum or wet sample is within 6 dB of full scale, the exact path rebuilds the saturated sum. Track outputs are only read (they stay dry).
+- Valve: blocks late by more than 32 blocks net (gap > 590,000 cycles each) glide all slots off until a knob is turned.
+- Effects: `fx.h` (the interface), `fx_lowpass.h` (Simper TPT state-variable, 12 dB/oct, Q 0.7-8, internal 18 dB headroom, rounded products, coefficients glide per sample), `fx_level.h`. `EFFECTS[]` in `insert.cpp`: add new ones at the end (tapes keep effects by number). `gen_tables.py` writes `fx_lowpass_table.h`.
+- Page: in tape mode a short press (< 350 ms) of help opens/closes it; held, help shows the stock overlay. While help is held the firmware reports mode 10, so the page is opened from the frame function once the mode is 2 again, retried until up. Red: effect; blue/ochre: the effect's values; grey: amount. Kept per tape in the tape's JSON as `insert_fx`: `[1, type,a,b,amount x4]`.
+- Shift+Tape (tape list), Shift+Help (`tune`), Shift+Lift (lifts!) are taken; a Tape tap was rejected because people press Tape to get to tape mode.
+
+## What was tried
+
+| Version | Emulator | Unit |
+|---|---|---|
+| 1 hook | bit-identical sound, sums proof | ran 27,556 blocks, same count as 8 tracks |
+| 2 half | wrong on clipping mixes (-27 dB) | never installed |
+| 3 exact + glide | 0 wrong in 766k blocks | tests passed; froze once under a heavy patch (overload, T4 on, crackle); a later log shows 35 late blocks at tape start, 29 over by at most insert's 19 us: insert can tip a full unit |
+| 4 cheap path + valve | 0 wrong; valve closes at 75 %+ burn, not at 60 % | 7 min 20 play, valve never closed, ~3,600 cycles avg (0.6 %) |
+| 5 slot + low-pass + page | 0 wrong (77k blocks); filter bit-identical chip vs Mac; one LP 9,100 avg / 13,500 peak cycles, four LP 25,300 / 33,800 (4.4 / 5.8 %) | page opened, effects set and kept per tape; cost seen 11,000-26,000 cycles a block with several slots (log lines `insert: effects ...`) |
+
+Bugs found and fixed along the way: clipping mix (v2), short glide (v2), counter races, a valve that would close falsely after ~3 min (clock 581,007 vs 581,000), half of help presses lost (`ms | 1` wrap), a DC offset at low cutoffs, rough cutoff sweeps.
+
+## The 2026-12-04 scare (not insert)
+
+After a tape switch tape 5 sounded quieter and thinner, even with every insert slot off and after a power cycle. Cause: fx train put a `nitro` wagon on tape 5's master (from zooq, which rides nitro, on tape 7's master) and saved it with the tape. Removing nitro fixed it. Handoff for a ZooQ chat: `~/open-field-projects/zooq-fx-train-tape-switch-bug.md`. Lesson for insert: it was hard to tell which pack changed the sound.
+
+## What still needs to be done
+
+1. **Version 6 (offered, not yet asked for):** a mark on the tape screen when a slot is on; LEVEL starts at 100 % (or drop it); the low-pass starts fully open; a quick reset (e.g. shift + red click); knob values in the log lines (`insert: effects ...` shows types only).
+2. **Cheaper filter** (hand-written assembly; keep a CSYNC behind any loop: `~/open-field/emulator/docs/FREEZE-ADVISORY.md`). Four low-passes cost too much for a loaded unit.
+3. **Finish version 5's unit test:** sweeps and resonance by ear, switching effects for clicks, four filters' real cost, a tape switch and a restart (settings kept), a take recorded with an effect on.
+4. Never tried: the exact (loud) path on a unit; cassette and minidisc tape styles; the tracks' own outputs staying dry (USB); live playing through a track (likely bypasses the slot); tails stop when the tape stops.
+5. Housekeeping: `probe/probe.cpp` is stage 1's and stale; `build.py` uses `~/open-field` as it stands (pin a commit, as Faust's does); a licence and personal details only before going public; bring ZooQ in once its phase 8 is done (the repo has v14; the unit runs v15).
+
+## Rules agreed with the owner
+
+- Never put firmware bytes, listings, unit logs or stock pictures into a repository. Logs and listings stay in the session scratchpad.
+- Say what was tried where: emulator, Mac or unit. A build or emulator run is not proof the unit works.
+- Commit and push to `booboono1/open-field-packs` (private) is fine; never push to LaP0573's repos; no PRs or catalog listings unless asked.
+- The unit: he allowed pack swaps through the door (he presses T1 to confirm) and the selected tape for tests. Ask before anything else that changes the unit.
+- **Log file names are not in time order.** Never take the first name as the newest; use `tools/unit_logs.mjs`, which takes what is new or growing, and check uptimes inside.
+- Use `python3.12 -I` for open-field's tools.
+
+## Tools (`insert/tools/`)
+
+| File | Does |
+|---|---|
+| `midi_read.c`, `midi_state.c`, `midi_put.c` | CoreMIDI bridges to the OP-1 (`clang -O1 -o midi_read midi_read.c -framework CoreMIDI -framework CoreFoundation`). read: only hello/status/logs/logread pass; state: hello/status/list/hash; put: door commands but remove |
+| `unit_logs.mjs DOOR DIR` | every log that is new or grown since the last run (`seen.json` in the working folder); names the one growing now. `DOOR` is open-field's `builder/door.mjs` |
+| `unit_state.mjs DOOR` | the unit's hello and the hashes of some packs |
+| `unit_put.mjs DOOR FILE SHA256` | sends one pack file only if its SHA-256 matches; the unit asks for T1, then restarts |
+| `soak_build.py W` | builds the harness (`probe/soak.*`, never for a unit) |
+| `emu_tape_noise.py DISK` | puts noise on every tape of an emulator disk copy (maps rewritten) |
+| `emu_put_slots.py DISK JSON` | writes `insert_fx` into every tape of a disk copy |
+| `emu_monkey.py SEED SECONDS` | a random input script, help presses included |
+| `emu_shots_png.py OUT.png SHOTS...` | emulator screen shots into one PNG |
+| `fx_test.cpp`, `fx_lock_test.cpp` | Mac tests of the low-pass (`clang++ -std=c++14 -O2 -I insert ...`) |
+
+Emulator runs: copy `~/open-field/emulator/disk` with `cp -Rc`, add the packs (base 54 and Faust's current packs match the unit), run `op1emu --syms syms.txt --disk COPY --out OUT --seconds S --input SCRIPT [--audio-raw a.raw] [--timing unit] [--hazards] FIRMWARE`. The disk's selected tape is tape 3.

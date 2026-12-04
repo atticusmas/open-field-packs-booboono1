@@ -1,0 +1,10 @@
+import {spawn} from "node:child_process"; import readline from "node:readline"; import {readFileSync} from "node:fs"; import {createHash} from "node:crypto";
+const D=await import("file://"+process.argv[2]); const file=process.argv[3], want=process.argv[4];
+const data=new Uint8Array(readFileSync(file)); const hex=createHash("sha256").update(data).digest("hex"); if(hex!==want) throw new Error("not the tested file "+hex);
+const p=spawn(process.env.MIDI_BRIDGE||"./midi_put",{stdio:["pipe","pipe","inherit"]}); p.on("exit",c=>{if(c)process.exit(c)});
+const q=new D.MessageQueue({now:()=>performance.now(),setTimer:(f,m)=>setTimeout(f,m),clearTimer:h=>clearTimeout(h)});
+readline.createInterface({input:p.stdout}).on("line",l=>q.push([...Buffer.from(l,"hex")]));
+let c; const io={send(b){if(b[4]===D.CMD.remove||b[4]===D.CMD.place)throw new Error("not allowed"); if(b[0]!==0xF0||b[1]!==0x7D)throw new Error("door messages only");const why=D.checkMessage(b,c.context());if(why)throw new Error(why);p.stdin.write(Buffer.from(b).toString("hex")+"\n")},next:m=>q.next(m),now:()=>performance.now(),sleep:m=>new Promise(r=>setTimeout(r,m)),stopped:()=>false,release(){},letGo(){}};
+c=new D.DoorClient(io,{onFault:f=>console.log("fault:",f.text)}); await io.sleep(600); await c.sayHello(); console.log("base",c.hello.baseVersion);
+const r=await c.changePacks({files:[{name:"insert.pack",data,sha256:new Uint8Array(createHash("sha256").update(data).digest())}],remove:[]},{onStep:(s,w)=>console.log("step",s,w),onAsked:()=>console.log("THE UNIT ASKS: press T1"),onState:s=>{},saveRecord:()=>true});
+console.log("result:",r.stage,"|",r.words); console.log(JSON.stringify(r.files,(k,v)=>v instanceof Uint8Array?D.digestHex(v):v)); p.kill(); process.exit(0);
