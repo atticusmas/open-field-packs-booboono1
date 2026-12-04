@@ -1,6 +1,6 @@
 # insert: where the work stands
 
-Read this first in a new session, then `README.md` (this folder) and the top `README.md`. Written 2026-12-04.
+Read this first in a new session, then `README.md` (this folder) and the top `README.md`. Written 2026-12-04; the handover for the next session is "What still needs to be done" near the end.
 
 ## The goal (The owner's words, condensed)
 
@@ -110,16 +110,37 @@ Spike 7 (2026-12-04, emulator, branch `stock-spike`, recipe version 7): **all se
 
 Spike 7 on the unit (2026-12-04, about 10:24 to 10:30; then version 6 put back): the stock pages of phone, cwo and grid opened from tracks 3 and 4 in tape mode, 618 knob moves went to the tracks' words, help went back every time, the page closed on a change of mode; cwo on two tracks at once and cwo with grid. Cost: tracks 3 and 4 together up to 88,000 cycles a block; one late block (`on_handle_buffer took 1456 us`), the valve stayed open. The owner found the ochre knob doing nothing on synth sound 3's effect pages (every type), also with open-field absent (a start with help held): **the cause was that sound's LFO aimed at its effect** (stock: the page shows the LFO's words, see the overlay found in the page's update). Not insert's. Found with a diagnostic build of version 6 that logged every knob turn and every change of the sounds' eight words (built from main, never committed; version 6 put back after). Lesson: before chasing a knob, look at the sound's LFO (T4); and an LFO aimed at a track's effect type on the current synth sound is the leak noted for spike 7.
 
-## What still needs to be done
+## What still needs to be done (handover, 2026-12-04 midday; resume after 1 PM)
 
-1. **Mockup of insert's chain page** (the mockup of 2026-12-04 gave the four knobs to the effect's values: superseded by the design rule above). Agree it with the owner before building.
-2. **Host pack effects** in the slot (two a track, by name in the tape, a cost budget), emulator, then the unit.
-3. **Stock effects on a tape track**: the sound and all seven types' pages work in the emulator (spike 7, beside fx train); spike 7 worked on the unit (phone, cwo, grid); version 6 is back on it; next: the page's animation from the track's instance, then the real design (two slots, the list, insert's chain page).
-4. Later: the TimeShaper-like effect, only in insert's list; the cheaper filter (shelved, see above).
-5. Version 6: done, passed on the unit. The mark's place and size were agreed with the owner from a mockup first: show a mockup before changing what the unit's screen shows.
-6. Version 5's unit test: done, passed (see the table). Two of its logs are named `log_1970-01-01_*` (no clock at boot) and were read before the test was described: when looking for a test, read those and logs already in `seen.json` too.
-7. Never tried: the tracks' own outputs staying dry (USB); live playing through a track (likely bypasses the slot); tails stop when the tape stops. (The four tape styles: all screen 27 in the emulator; the sound path does not depend on them.)
-8. Housekeeping: `probe/probe.cpp` is stage 1's and stale; `build.py` uses `~/open-field` as it stands (pin a commit, as Faust's does); a licence and personal details only before going public; bring ZooQ in once its phase 8 is done (the repo has v14; the unit runs v15).
+State: the unit runs **version 6** (main, SHA-256 `9eaa0ccc…`). The spike is on branch **`stock-spike`** (recipe version 7, SHA-256 `f1ba5faa…`, built packs in the scratchpad are gone after a reboot: rebuild with `git checkout stock-spike` and `python3.12 -I build.py --open-field ~/open-field --make insert`). Go back to `main` afterwards; never leave the repo on the branch with uncommitted files. The owner said not to check in on each spike step; a unit install still needs him to press T1.
+
+### A. Finish the spike (branch `stock-spike`), then try it on the unit
+
+1. **T1 to T4 while a track's stock page shows**: the tape's controller still gets them (SELECTED_TRACK changes). In the frame function, when `fxpage_screen` is set and SELECTED_TRACK differs from `fxpage_track`: if the new track's slot holds a stock type with an instance built, point `op1f_insert_fxread_*` / `op1f_insert_fxtype_*` at its words and type, set `fxpage_screen` to its `screen_of`, and call `fxpage_request()` (a new type is a new screen); else end the page (as a help tap does) and open insert's page.
+2. **The LFO leak**: while a track's page shows, the page's update applies the current synth slot's LFO overlay when that LFO aims at the effect (record P5: `+0x20` the slot, `+0x24` the type, `+0x28` == 2) and its type equals the track's type. Find where P5 comes from (the call `0x8d504626` before the compares, in the update at `0x8d515da2` / drum `0x8d515a92`); hook so the compare fails while insert's page shows (for instance make `[P5 + 0x20]` look like no slot through a fourth table hook, or point the type word at a value no LFO record holds only for the compare and the track's type for the index after it: two separate reads are needed, look at the code from `0x8d515daa`). Test: emulator with synth slot 0 given an LFO aimed at its effect of the same type as the track's (`synth_slots.json`: `lfo_type`, `lfo_params`, `lfo_active`; find the field that aims at fx).
+3. **The page's animation and meters** (delay's reels, INPUT, MIX; nitro's needles move little): they come from the sound's effect object, not the words. Find what the page draws them from: with the read-logging emulator (scratchpad `emu-rw`, rebuild it from `~/open-field/emulator` if gone: add read logging in `core/emu_bus.h`'s `bus_read*` and `src/emu.c`, and P registers in `src/hle.c`'s `hook_log_call`), watch reads of the producer object (stock's instance: the word `0x84a03c84` holds it, at `0x11906918`) while the delay page is up; then redirect those reads to the track's instance (`stock[t].obj`) while insert's page shows, as the words were redirected. If the meters read a global the process writes (likely the INPUT level), note it and decide with the owner.
+4. Each step: emulator first (the six-type script `page/run11.sh` and `in11.txt`, fx train installed and not, `--hazards`), then build, commit on the branch, record here, and ask the owner to be at the unit for one install of the spike (door: `tools/unit_put.mjs`, then he presses T1; logs: `tools/unit_logs.mjs`). Put version 6 back (`main` build) when the test is done, unless he wants to keep the spike.
+5. Known and acceptable for the spike: spring and mother left out (fx train owns the code patches their regions need; ask Faust before touching them); a stock effect's cost up to 83,100 cycles a block (punch).
+
+### B. The agreed design (after the spike; on `main`, a new version)
+
+What the owner decided (see "The new direction" and the design rule above):
+
+- **Two effects a track, in a chain**, tracks 1 to 4 (eight places in all: the base's `OP1F_RACK_PLACES`). Effects: the unit's own (the spike's seven; spring and mother if Faust agrees), every pack effect (the base's rack: `op1f_rack_list`, `op1f_rack_ready`, `op1f_rack_run`), and insert's own (low-pass, level; later the TimeShaper-like one), which show only in insert's list.
+- **Insert's chain page** holds only the chain and may use all 24 knob gestures (turn, shift + turn, press + turn, shift + press + turn, press/click, shift + press); a turn while a knob is held reaches the pack between its down (61 to 64) and up. **The effect's own page opens from it**, and there insert takes nothing but a short help press back (so an effect keeps all its controls). Stock effects: the spike's page. Pack effects: their own page needs a base change (base 44's `op1f_rack_page` only works on T3 of a sound riding the host's layer): left for later by the owner; meanwhile a pack effect has no page of its own from insert (or a plain page drawn by insert from its table: ask first).
+- **Picking from a list, like Shift+T3** (every effect by name, insert-only ones marked, those over the budget greyed).
+- **A cost budget** that counts declared cycles (pack effects declare up to 84,000; stock measured: delay 22,400, terminal 36,300, phone 47,400, grid 53,000, nitro 40,800, cwo 44,500, punch 83,100) and refuses an effect past it, beside the valve.
+- **Kept with the tape by name** (`insert_fx` version 2: effect names, not insert's numbers, since pack ids change; read version 1 too).
+- The tape screen's mark (version 6) stays: a track's box lit when either slot is on.
+- **First step: a mockup of insert's chain page** (the mockup of 2026-12-04 gave the four knobs to the effect's values and is superseded): the two slots of the selected track, the list, where amount and bypass go, which gesture opens the effect's page, using the 24 gestures. Show it to the owner and agree it before building (his rule: a mockup before changing what the unit's screen shows).
+- Then build in steps he can test on the unit: (1) the chain with stock and insert's own effects and the list, (2) pack effects through the rack, (3) the budget, (4) keeping by name. Emulator before each unit install.
+
+### Other, unchanged
+
+- Later: the TimeShaper-like effect, only in insert's list; the cheaper filter (shelved: the planned 14-slot hand loop).
+- Never tried: the tracks' own outputs staying dry (USB); live playing through a track; tails stopping with the tape.
+- Housekeeping: `probe/probe.cpp` is stage 1's and stale; `build.py` uses `~/open-field` as it stands (pin a commit); a licence, Faust's credit for the stock-effect code (fx train, MIT) and no personal details before going public; ZooQ v15 into the repo once its phase 8 is done.
+- Before chasing a knob or a page that "does not work", look at the sound's LFO (T4): synth sound 3's LFO aimed at its effect looked like a dead ochre knob on 2026-12-04.
 
 ## Rules agreed with the owner
 
