@@ -172,6 +172,8 @@ enum { STOCK_TERMINAL = 9, STOCK_OBJ_WORDS = 128, STOCK_REGION = 512 * 1024, KIN
 #define STOCK_CWO_TABLE ((volatile u32*)0x84ad06f8u)
 #define STOCK_NITRO_STATIC ((volatile u32*)0x080266e8u)
 #define STOCK_MALLOC ((StockMallocFn)0x8fcc5a68u)
+#define METER_TABLE ((volatile u32*)0x119047d4u)            // 16 entries of 8 bytes: the levels effects keep for their pages
+enum { METER_WORDS = 32 };
 
 struct Stock {
     void* volatile obj;                                 // the audio thread reads it once a block; 0 while none is built
@@ -182,6 +184,7 @@ struct Stock {
     u8* region;
     u32 nitro[3];
     u32 words[8];                                       // the eight words its process reads (the audio thread writes 0 and 1)
+    u32 meter[METER_WORDS];                             // its own copy of the effects' meter table, swapped in around its process
 };
 static Stock stock[TRACKS];
 static volatile u32 stock_calls, stock_builds;
@@ -234,6 +237,7 @@ static void stock_frame() {
         stock_construct(b, wanted);
         ((StockInitFn)(*(u32**)b)[3])(b, 0);
         for (int i = 0; i < 8; ++i) k->words[i] = (u32)(unsigned short)STOCK_DEFAULT[wanted][i] << 16;
+        for (int i = 0; i < METER_WORDS; ++i) k->meter[i] = 0;
         k->which = which;
         k->type = wanted;
         k->kind = kind;
@@ -250,6 +254,8 @@ static void stock_run(int t, int type, i32* left, i32* right, int a, int b) {
     void* obj = k->obj;
     if (!obj || k->type != type) return;                // not built yet: the buffers stay dry
     StockProcessFn process = (StockProcessFn)(*(u32**)obj)[2];
+    u32 theirs[METER_WORDS];                            // the sound's meters out, the track's in, and back after
+    for (int i = 0; i < METER_WORDS; ++i) { theirs[i] = METER_TABLE[i]; METER_TABLE[i] = k->meter[i]; }
     switch (k->kind) {
     case KIND_DELAY: { u32 saved = STOCK_DELAY_TABLE[0]; STOCK_DELAY_TABLE[0] = (u32)k->region; process(obj, left, right, k->words); STOCK_DELAY_TABLE[0] = saved; break; }
     case KIND_CWO: { u32 saved = STOCK_CWO_TABLE[0]; STOCK_CWO_TABLE[0] = (u32)k->region; process(obj, left, right, k->words); STOCK_CWO_TABLE[0] = saved; break; }
@@ -262,6 +268,7 @@ static void stock_run(int t, int type, i32* left, i32* right, int a, int b) {
     }
     default: process(obj, left, right, k->words); break;
     }
+    for (int i = 0; i < METER_WORDS; ++i) { k->meter[i] = METER_TABLE[i]; METER_TABLE[i] = theirs[i]; }
     ++stock_calls;
 }
 
@@ -281,6 +288,7 @@ extern "C" volatile u32 op1f_insert_fxread_synth OP1F_NAMED("op1f_insert_fxread_
 extern "C" volatile u32 op1f_insert_fxread_drum OP1F_NAMED("op1f_insert_fxread_drum");
 extern "C" volatile u32 op1f_insert_fxtype_synth OP1F_NAMED("op1f_insert_fxtype_synth");
 extern "C" volatile u32 op1f_insert_fxtype_drum OP1F_NAMED("op1f_insert_fxtype_drum");
+extern "C" volatile u32 op1f_insert_fxmeter OP1F_NAMED("op1f_insert_fxmeter");
 static volatile u32 fxpage_type;                        // the track's type, for the page's read of a slot's type
 static volatile int fx_turn[2][4];                      // turns taken over the stock page: [0] plain, [1] with shift; 1024 a step
 typedef u32 (*KnobMoveFn)(u32 delta, u32 row, u32* word);   // 0x8d511d24: moves a word by the knob row of its effect
@@ -648,6 +656,7 @@ static int fxpage_open(int t) {
     fxpage_type = (u32)st;
     op1f_insert_fxtype_synth = ((u32)&fxpage_type - 0x11904794u) >> 2;
     op1f_insert_fxtype_drum = ((u32)&fxpage_type - 0x119047b4u) >> 2;
+    op1f_insert_fxmeter = (u32)stock[t].meter - 0x119047d4u;
     u32 scr = ((ScreenOfFn)0x8fc273f0u)((u32)st);
     fxpage_track = t;
     fxpage_screen = (int)scr;
@@ -661,6 +670,7 @@ static void fxpage_end() {
     op1f_insert_fxread_drum = 0;
     op1f_insert_fxtype_synth = 0;
     op1f_insert_fxtype_drum = 0;
+    op1f_insert_fxmeter = 0;
     fxpage_screen = 0;
     fxpage_track = -1;
     fxpage_request();

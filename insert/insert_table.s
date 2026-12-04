@@ -15,6 +15,7 @@ op1f_boot_table:
     .long 0x00080014, 0x8d5159da, op1f_insert_fxread_drum_entry, 0x4672a8fc, op1f_insert_room_drum    /* The same for the drum's block. */
     .long 0x00080014, 0x8d515d86, op1f_insert_fxtype_synth_entry, 0xbe65dd10, op1f_insert_room_tsynth    /* While insert shows a tape track's stock page, P1 is set so that the page reads the track's type; then the load as it was. */
     .long 0x00080014, 0x8d515a76, op1f_insert_fxtype_drum_entry, 0x1e57722e, op1f_insert_room_tdrum    /* The same for the drum's types. */
+    .long 0x00080014, 0x8d515552, op1f_insert_fxmeter_entry, 0x67548250, op1f_insert_room_meter    /* While insert shows a tape track's stock page, the track's meter table less the firmware's is added to P5, so the page draws the track's meters; then the load as it was. */
 .size op1f_boot_table, .-op1f_boot_table
 .global op1f_boot_table_end
 .type op1f_boot_table_end, STT_OBJECT

@@ -46,6 +46,13 @@
    "sum": "0x1e57722e",
    "group": "insert",
    "name": "An effect page's update, drum: the load of the slots' effect types (P0 = 0x119047b4), before the slot's offset in P1 is added."
+  },
+  {
+   "address": "0x8d515552",
+   "length": 8,
+   "sum": "0x67548250",
+   "group": "insert",
+   "name": "An effect page's update: the load of the effects' meter table (P2 = 0x119047d4), before the page's offset in P5 is added."
   }
  ],
  "image": [],
@@ -94,6 +101,14 @@
      "room": "op1f_insert_room_tdrum",
      "copies": 8,
      "does": "The same for the drum's types."
+    },
+    {
+     "address": "0x8d515552",
+     "form": "jump",
+     "target": "op1f_insert_fxmeter_entry",
+     "room": "op1f_insert_room_meter",
+     "copies": 8,
+     "does": "While insert shows a tape track's stock page, the track's meter table less the firmware's is added to P5, so the page draws the track's meters; then the load as it was."
     }
    ]
   }

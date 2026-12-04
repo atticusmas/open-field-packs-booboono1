@@ -161,3 +161,41 @@ op1f_insert_fxtype_synth:
 .global op1f_insert_fxtype_drum
 op1f_insert_fxtype_drum:
     .space 4
+
+/* Spike: the effects' meters. A stock effect's process keeps its levels (the delay's INPUT, a peak that decays) in a
+ * table of 16 entries of 8 bytes at 0x119047d4, at an index its init gave it; the page reads its entry at 0x8d515552
+ * (P2 = 0x119047d4, then P3 = P2 + P5, P5 the page's offset, 0 synth or 16 drum; P2 + P5 again at 0x8d515600). A
+ * track's instance runs with its own copy of the table swapped in (insert.cpp), so the sound's meters never see the
+ * tape's. While insert shows a track's stock page, op1f_insert_fxmeter holds the track's copy less the table, and it
+ * is added to P5. P2 is dead here (the displaced load writes it) and carries the jump.
+ */
+.text
+.align 2
+.global op1f_insert_fxmeter_entry
+.type op1f_insert_fxmeter_entry, STT_FUNC
+op1f_insert_fxmeter_entry:
+    [--SP] = ASTAT;
+    [--SP] = R0;
+    P2.H = op1f_insert_fxmeter;
+    P2.L = op1f_insert_fxmeter;
+    R0 = [P2];
+    CC = R0 == 0;
+    IF CC JUMP .Lfm_go;
+    P2 = R0;
+    P5 = P5 + P2;
+.Lfm_go:
+    R0 = [SP++];
+    ASTAT = [SP++];
+    P2.H = op1f_insert_room_meter;
+    P2.L = op1f_insert_room_meter;
+    JUMP (P2);
+.size op1f_insert_fxmeter_entry, .-op1f_insert_fxmeter_entry
+
+.section .bss
+.balign 4
+.global op1f_insert_room_meter
+op1f_insert_room_meter:
+    .space 16
+.global op1f_insert_fxmeter
+op1f_insert_fxmeter:
+    .space 4
