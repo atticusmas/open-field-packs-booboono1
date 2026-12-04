@@ -1,6 +1,6 @@
 # insert
 
-A per-track insert FX slot for the tape of the OP-1 Field, as an open-field pack (OS 1.7.3). Version 5 is stage 3: the slot, a low-pass, and the page. (Stage 1 was a hook that does nothing, stage 2 one track at half its level.)
+A per-track insert FX slot for the tape of the OP-1 Field, as an open-field pack (OS 1.7.3). Version 6 is stage 3 made easier to use: the slot, a low-pass, the page, a mark on the tape screen and a reset. (Stage 1 was a hook that does nothing, stage 2 one track at half its level.)
 
 ## Use
 
@@ -9,6 +9,11 @@ In tape mode a **short press of help** opens the page of the selected track's sl
 - **red**: the effect (off, low-pass, level), four detents a step
 - **blue** and **ochre**: the effect's two values (low-pass: cutoff 60 Hz to 19.5 kHz, resonance)
 - **grey**: the amount
+- **shift and a knob's click**: that value back to where it starts (the cutoff open, resonance 0, level 100, amount 100); **shift and red's click**: the slot off
+
+A new low-pass starts fully open and a new level at 100 %, so picking an effect changes nothing until a value is turned.
+
+While any slot is on, the tape screen shows **FX and four boxes** right of the selected track's number: a box a track, lit where its slot is on (red for the selected track), dark where it is off. No mark: insert does nothing to the sound. FX in red with dark boxes: the slots are off because the unit was overloaded; turn a knob of the page.
 
 The slots are kept with the tape. Tracks 1-4 only; tracks 5-8 need a change in `8 tracks`. The effect works on the tape's playback, after the track's level and pan; what is played live through a track is not touched, and the tail of an effect ends when the tape stops. The tracks' own outputs stay dry.
 
@@ -47,3 +52,5 @@ Version 4 ran on a unit on 2026-12-03: 303,841 blocks of play (7 minutes 20), th
 Version 5: emulator only, base 54's set. The harness: 0 wrong in 77,523 blocks, 202,553 clipped samples. The low-pass: the chip's answer is bit for bit the Mac's; -3 dB at the cutoff, 12 dB an octave, 18 dB of resonance at most; -109 dBFS or less left over in silence; worst roughness -65 dB for a jump of the cutoff across its range (-96 dB still). All slots off is bit for bit the same as no pack. Twenty short presses: 10 opened, 10 closed. Random sessions of 2 minutes: no new kinds of error, no hazard in the pack. Cost with the emulator's timing: one low-pass 9,100 cycles on average, 13,500 at most (1.6 and 2.3 % of a block); four low-passes 25,300 and 33,800 (4.4 and 5.8 %).
 
 Version 5 was put on a unit on 2026-12-03 and started without errors; its page, sound and cost are not tried there yet.
+
+Version 6: emulator only, base 54's set with 8 tracks. The tape screen is screen 27 in all four tape styles (`tape_type` 0 to 3), and the space right of the track's number is empty in every shot of all four, stopped and playing; the lanes scroll across the bottom, and 8 tracks fills it, so the mark is not there. Shots: the mark for tracks 1, 2 and 3 selected; a new low-pass at 19548 Hz, 0, 100; a new level at 100; shift and the clicks of blue, the third knob and red. The log line gives each slot's effect, values and amount.

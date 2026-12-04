@@ -1,7 +1,9 @@
-// Made for OS 1.7.3. The pack `insert`, stage 3: an insert effect slot on each of the tape tracks 1 to 4.
+// Made for OS 1.7.3. The pack `insert`, version 6: an insert effect slot on each of the tape tracks 1 to 4.
 //
 // The owner: in tape mode a short press of the help key opens the page of the selected track's slot, and closes it. Held,
 // the help key shows the firmware's overlay as ever. T1 to T4 pick the track as ever. Blue and the second knob: the effect's two values; the third: the amount; red: the effect.
+// Shift and a knob's click on the page: that value back to where it starts; shift and red's click: the slot off.
+// While any slot is on, the tape screen shows FX and the four tracks' slots beside the selected track's number.
 // The slots are kept with the tape. Nothing is done and nothing written while every slot is off.
 //
 // op1f_insert_block runs on the audio thread once a tape block (insert.s), after the resampler wrote each track's own
@@ -29,8 +31,8 @@
 // The effects, in the red knob's order: 0 is off. A tape keeps an effect by its number here: add new ones at the end.
 static const Effect EFFECTS[] = {
     { "OFF", 0, 0, 0, 0, 0, 0, 0, 0 },
-    { "LOW-PASS", "CUTOFF", "RES", LP_CUT - 1, 60, LP_RES - 1, 0, lowpass_hz, lowpass_run },
-    { "LEVEL", "LEVEL", 0, 64, 32, 0, 0, level_percent, level_run },
+    { "LOW-PASS", "CUTOFF", "RES", LP_CUT - 1, LP_CUT - 1, LP_RES - 1, 0, lowpass_hz, lowpass_run },   // starts open: nothing heard until it is turned
+    { "LEVEL", "LEVEL", 0, 64, 64, 0, 0, level_percent, level_run },                                   // starts at 100 %
 };
 enum { EFFECT_COUNT = sizeof EFFECTS / sizeof EFFECTS[0] };
 
@@ -38,7 +40,7 @@ static const char LOG_FILE[] = "op1f/insert.cpp";
 static const char KEPT[] = "insert_fx";
 enum { PERIOD_MS = 10000, TRACKS = 4, FULL = 1024, TRACK_WORDS = 128, AMOUNT_MOST = 64, KEPT_VERSION = 1, KEPT_WORDS = 1 + TRACKS * 4 };
 enum { BLOCK_CYCLES = 590000, LATE_MOST = 32 * BLOCK_CYCLES, GAP = 8 * BLOCK_CYCLES, NEAR_CLIP = 1 << 30 };
-enum { KEY_HELP = 0, MODE_TAPE = 2, TAP_MS = 350, KNOBS = 4, PRESS0 = 61, CLICK0 = 54, RED_DETENTS = 4, SAVE_MS = 400, OPEN_MS = 40, OPEN_MOST_MS = 1000 };
+enum { KEY_HELP = 0, MODE_TAPE = 2, SCREEN_TAPE = 27, TAP_MS = 350, KNOBS = 4, PRESS0 = 61, CLICK0 = 54, RED_DETENTS = 4, SAVE_MS = 400, OPEN_MS = 40, OPEN_MOST_MS = 1000 };
 
 typedef i32* (*TrackOutputFn)(int track);               // the address of a track's output: 64 left words, 64 right words
 #define STOCK_TRACK_OUTPUT ((TrackOutputFn)0x8f01e3ecu)
@@ -196,6 +198,7 @@ extern "C" void op1f_insert_block() {
 
 static volatile int turned[KNOBS];                      // steps since the start, totals only this function writes
 static volatile int taps;                               // short presses of the help key
+static volatile int resets[KNOBS];                      // shift and a knob's click, totals only this function writes
 static u32 tap_ms;
 static int tap;                                         // the help key is down and may be a short press
 
@@ -217,6 +220,10 @@ extern "C" int insert_input(const Op1fInput* e) {
     }
     tap = 0;                                            // another key or knob while it is held: not a short press
     if (!e->mine) return 0;
+    if ((e->what == (u32)OP1F_DOWN_SHIFT || (e->what == (u32)OP1F_DOWN && e->shift)) && e->key >= (u32)CLICK0 && e->key < (u32)(CLICK0 + KNOBS)) {
+        resets[e->key - CLICK0] = resets[e->key - CLICK0] + 1;
+        return 1;
+    }
     if (e->what == (u32)OP1F_TURN) {
         if (e->key < (u32)KNOBS) turned[e->key] = turned[e->key] + (e->turn >> 10);
         return e->key < (u32)KNOBS;
@@ -317,7 +324,7 @@ static void tape_keep(u32 ms) {
 static const unsigned BLUE = OP1F_COLOUR(0x3c, 0x60, 0x87), OCHRE = OP1F_COLOUR(0x8a, 0x65, 0x3c), GREY = OP1F_COLOUR(0xa2, 0xa4, 0xa6);
 static const unsigned RED = OP1F_COLOUR(0xe5, 0x28, 0x17), LIGHT = OP1F_COLOUR(0xcd, 0xd0, 0xc2), DARK = OP1F_COLOUR(0x37, 0x3d, 0x42);
 static const int COLUMN[KNOBS] = { 60, 180, 300, 420 };
-enum { BAR_TOP = 150, BAR_WIDE = 96, BAR_TALL = 10 };
+enum { MARK_X = 44, MARK_Y = 8, BAR_TOP = 150, BAR_WIDE = 96, BAR_TALL = 10 };
 
 static void words(void* canvas, int middle, int y, const char* s, unsigned colour, int scale) {
     int n = 0;
@@ -367,10 +374,42 @@ static void paint(void* canvas, int track) {
     bar(canvas, 3, w->type, EFFECT_COUNT - 1, RED);
 }
 
+// The mark on the tape screen (27 in every tape style), right of the selected track's number, where nothing is drawn: the
+// lanes scroll under the reels and 8 tracks' lanes fill the bottom. FX and a box a track, lit where its slot is on, red for
+// the selected track. Only while a slot is on, so a tape screen as the firmware draws it means insert does nothing.
+static void mark(void* canvas, int track) {
+    int on = 0;
+    for (int t = 0; t < TRACKS; ++t) on |= want[t].type;
+    if (!on) return;
+    op1f_paint_text(canvas, MARK_X, MARK_Y, "FX", tripped ? RED : GREY, 1);
+    for (int t = 0; t < TRACKS; ++t) {
+        unsigned c = !want[t].type ? DARK : tripped ? DARK : t == track ? RED : OCHRE;
+        op1f_paint_box(canvas, MARK_X + 16 + t * 10, MARK_Y, 7, 7, c);
+    }
+}
+
 // ---------------------------------------------------------------- the frame function, on the display thread
 
-static int seen[KNOBS], red_rest, started, said_taps;
+static int seen[KNOBS], seen_resets[KNOBS], red_rest, started, said_taps;
 static u32 said, said_ms, said_total, said_timed, said_exact, said_trips;
+
+// Shift and a click: blue, the second and the third back to where they start; red, the slot off.
+static void reset(int track, u32 ms) {
+    int r[KNOBS], any = 0;
+    for (int k = 0; k < KNOBS; ++k) { int v = resets[k]; r[k] = v != seen_resets[k]; seen_resets[k] = v; any |= r[k]; }
+    if (!any || track < 0 || track >= TRACKS) return;
+    Want* w = &want[track];
+    const Effect* fx = &EFFECTS[held_to(w->type, EFFECT_COUNT - 1)];
+    if (r[3]) { w->type = 0; w->a = 0; w->b = 0; w->amount = AMOUNT_MOST; red_rest = 0; }
+    else {
+        if (r[0]) w->a = fx->first_a;
+        if (r[1]) w->b = fx->first_b;
+        if (r[2]) w->amount = AMOUNT_MOST;
+    }
+    tripped = 0;
+    dirty = 1;
+    dirty_ms = ms;
+}
 
 static void knobs(int track, u32 ms) {
     int d[KNOBS], any = 0;
@@ -398,14 +437,16 @@ static void knobs(int track, u32 ms) {
 
 static void say(u32 ms) {
     u32 count = blocks, shut = trips;
-    if (shut == said_trips && taps == said_taps && (ms - said_ms < (u32)PERIOD_MS || count == said)) return;
+    if (shut == said_trips && taps == said_taps && (ms - said_ms < (u32)PERIOD_MS || count == said)) return;   // the values: as they stand at a line
     said_ms = ms;
     said_trips = shut;
     said_taps = taps;
     u32 m = most, all = total, n = timed, e = exact;    // only the audio thread writes these: the line says what was added
     clear = 1;
-    op1f_log(3, LOG_FILE, 1, "insert: effects %d %d %d %d, valve %s, closed %u times; %d taps; hook %u, %u since; %u blocks worked, %u the long way, %u cycles at most, %u in all; widest gap %u",
-             want[0].type, want[1].type, want[2].type, want[3].type, tripped ? "closed" : "open", shut, said_taps, count, count - said, n - said_timed, e - said_exact, m, all - said_total, worst_gap);
+    op1f_log(3, LOG_FILE, 1, "insert: effects %d %d %d %d (effect/a/b/amount %d/%d/%d/%d %d/%d/%d/%d %d/%d/%d/%d %d/%d/%d/%d), valve %s, closed %u times; %d taps; hook %u, %u since; %u blocks worked, %u the long way, %u cycles at most, %u in all; widest gap %u",
+             want[0].type, want[1].type, want[2].type, want[3].type,
+             want[0].type, want[0].a, want[0].b, want[0].amount, want[1].type, want[1].a, want[1].b, want[1].amount,
+             want[2].type, want[2].a, want[2].b, want[2].amount, want[3].type, want[3].a, want[3].b, want[3].amount, tripped ? "closed" : "open", shut, said_taps, count, count - said, n - said_timed, e - said_exact, m, all - said_total, worst_gap);
     said_total = all;
     said_timed = n;
     said_exact = e;
@@ -428,8 +469,10 @@ extern "C" void insert_frame(const Op1fFrame* now) {
     }
     tape_load();
     int track = SELECTED_TRACK;
+    reset(track, now->ms);
     knobs(track, now->ms);
     tape_keep(now->ms);
     if (now->page == &op1f_card_insert && now->canvas) paint(now->canvas, track);
+    else if (!now->page && now->canvas && now->mode == (u32)MODE_TAPE && now->screen == (u32)SCREEN_TAPE) mark(now->canvas, track);
     say(now->ms);
 }
