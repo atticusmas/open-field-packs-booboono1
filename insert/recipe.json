@@ -1,43 +1,43 @@
 {
-  "about": "An insert effect slot on each of the tape tracks 1 to 4, with a low-pass. In tape mode a short press of the help key opens its page.",
-  "name": "insert",
-  "version": 6,
-  "interface": 1,
-  "build": "build_track_insert",
-  "sources": [
-    "insert/insert.s",
-    "insert/insert.cpp",
-    "insert/insert_card.s",
-    "insert/insert_table.s"
-  ],
-  "works_with": [],
-  "serves": [],
-  "exports": [],
-  "pictures": [],
-  "card": {
-    "level": 7,
-    "frame": "insert_frame",
-    "pick": null,
-    "pictures": false,
-    "input": "insert_input",
-    "asks": [
-      {
-        "kind": "keeps",
-        "name": "insert",
-        "changed": "insert_changed",
-        "keys": [
-          {
-            "name": "insert_fx",
-            "files": [
-              "tape"
-            ]
-          }
-        ]
-      }
+ "about": "A chain of two effect slots on each of the tape tracks 1 to 4: the unit's own effects (built as fx train builds its wagons; spring and mother with fx train) and insert's own (low-pass, level). In tape mode a short press of the help key opens the chain page; a slot's own page opens from it.",
+ "name": "insert",
+ "version": 8,
+ "interface": 1,
+ "build": "build_track_insert",
+ "sources": [
+  "insert/insert.s",
+  "insert/insert.cpp",
+  "insert/insert_card.s",
+  "insert/insert_table.s"
+ ],
+ "works_with": [],
+ "serves": [],
+ "exports": [],
+ "pictures": [],
+ "card": {
+  "level": 7,
+  "frame": "insert_frame",
+  "pick": null,
+  "pictures": false,
+  "input": "insert_input",
+  "asks": [
+   {
+    "kind": "keeps",
+    "name": "insert",
+    "changed": "insert_changed",
+    "keys": [
+     {
+      "name": "insert_fx",
+      "files": [
+       "tape"
+      ]
+     }
     ]
-  },
-  "marks": [],
-  "named": true,
-  "sum": true,
-  "path": null
+   }
+  ]
+ },
+ "marks": [],
+ "named": true,
+ "sum": true,
+ "path": null
 }
