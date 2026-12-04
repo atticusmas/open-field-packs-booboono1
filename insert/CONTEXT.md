@@ -4,7 +4,7 @@ Read this first in a new session, then `README.md` (this folder) and the top `RE
 
 ## The goal (The owner's words, condensed)
 
-An open-field pack for his OP-1 Field (OS 1.7.3): an insert FX slot on tape tracks, like a slot in a DAW's FX chain. Stages: (1) a hook that does nothing, (2) halve one track's level, (3) a slot with one simple effect (a low-pass) plus a page to pick track and amount, made so other effects are easy to add. Stop after each stage so he can test on the unit. Explain terms before using them; report user experience and technical accuracy separately. TimeShaper is not a priority. Tracks 5-8 need a change to Faust's "8 tracks"; left for later.
+An open-field pack for his OP-1 Field (OS 1.7.3): an insert FX slot on tape tracks, like a slot in a DAW's FX chain. Stages: (1) a hook that does nothing, (2) halve one track's level, (3) a slot with one simple effect (a low-pass) plus a page to pick track and amount, made so other effects are easy to add. Stop after each stage so he can test on the unit. Explain terms before using them; report user experience and technical accuracy separately. TimeShaper was not a priority at first; see "The new direction". Tracks 5-8 need a change to Faust's "8 tracks"; left for later.
 
 **All three stages are built.** Version 5 (stage 3) is on his unit, started without errors, and its page works there; its full test was interrupted by a ZooQ/fx train bug (below), which turned out not to be insert's.
 
@@ -48,13 +48,34 @@ Bugs found and fixed along the way: clipping mix (v2), short glide (v2), counter
 
 After a tape switch tape 5 sounded quieter and thinner, even with every insert slot off and after a power cycle. Cause: fx train put a `nitro` wagon on tape 5's master (from zooq, which rides nitro, on tape 7's master) and saved it with the tape. Removing nitro fixed it. Handoff for a ZooQ chat: `~/open-field-projects/zooq-fx-train-tape-switch-bug.md`. Lesson for insert: it was hard to tell which pack changed the sound.
 
+## The new direction (The owner, 2026-12-04, after version 6)
+
+The owner wants the slot to hold **the effects of the unit's usual lists**: the open-field pack effects and the stock ones, plus **effects that show up only in insert** (insert's own, like the low-pass, and later a TimeShaper-like one, the idea this project started from). His decisions:
+
+- **Pack effects first.** Then, separately, an emulator test of whether stock effects can run on a tape track at all.
+- **Two effects a track, in a chain** (eight in all: the base's limit of hosted places). It needs a cost budget that refuses an effect past it, beside the valve.
+- **Picking from a list, like Shift+T3**: a list of every effect by name; then all four knobs are the effect's values, and the amount moves elsewhere (e.g. shift and grey). **Show a mockup first.**
+- **The TimeShaper-like effect: later, not now.** Decide after the hosting works.
+- The cheaper filter (below) is shelved, not dropped: nothing of it was written. The hand-written loop that was planned: the steady-state loop in 14 instruction slots instead of the compiler's 19, bit for bit the same, load and store in parallel slots, a CSYNC behind it.
+
+What open-field offers (read in `~/open-field/module/build_r6e_card.h`, level 8, and `docs/level-8.md`, `docs/layers.md`; nothing of it tried yet):
+
+- **Pack effects can be hosted** with the base's API, as fx train hosts its wagons: `op1f_rack_list` (every registered effect: id, pack, its `Op1fEffect` table, what it rides), `op1f_rack_ready(card, which, id)` from the frame function (an instance at the pack's place `which`, 0 to 7, `OP1F_RACK_PLACES` = 8; its memory is made over a few frames: `OP1F_NOT_NOW` meanwhile), `op1f_rack_run(card, which, &run)` on the audio thread (64 frames, left and right Q1.31 changed in place; values `OP1F_RACK_VALUES` in the effect's own numbers or `OP1F_RACK_WORDS`). The base times each run against the effect's declared `cycles` and switches it off at that place when it goes over. 64 instances at most for all packs. Base 44's hosted pages: the effect's own T3 page for a hosted place and per-place settings (`OP1F_KEEP_HOSTED`, a JSON object of 44 bytes at most), as for a wagon; a host needs `op1f_rack_place`, `op1f_rack_kept`, `op1f_rack_page` and the mark `op1f_hosted_1`.
+- **Stock effects cannot be hosted**: the API runs only effects that packs registered. The unit's own effects play only in a sound's slot and on the master. Running them on a tape track needs the firmware's effect objects reverse-engineered (to be tested in the emulator; may not be possible).
+- **Cost.** The pack effects on the owner's unit (log, 2026-12-04) declare 23,400 (pump) to 84,000 cycles a block (4loop, chroma, cube, pong, skatter, squash, train, veffbode; syrup 80,000, lint 72,000, tune 70,000, veffgraindelay 56,000, veffrosion 36,000, flamingo 30,700, footage 30,500), and 12 more (ids 31 to 42, veffrrrr to zooq). 84,000 is about 14 % of a block; eight hosted effects could ask more than the whole processor. The budget should count declared cycles.
+- Insert's own effects stay in `EFFECTS[]` and are not registered with the base, so they show only in insert's list.
+- The tape's `insert_fx` keeps effects by insert's number. Pack effects must be kept by name (their ids change with the packs installed): a new `KEPT_VERSION`, reading version 1 too.
+
 ## What still needs to be done
 
-1. **Version 6: done, passed on the unit.** The mark's place and size were agreed with the owner from a mockup first: show a mockup before changing what the unit's screen shows.
-2. **Cheaper filter** (hand-written assembly; keep a CSYNC behind any loop: `~/open-field/emulator/docs/FREEZE-ADVISORY.md`). Four low-passes cost too much for a loaded unit.
-3. **Version 5's unit test: done, passed** (see the table). Two of its logs are named `log_1970-01-01_*` (no clock at boot) and were read before the test was described: when looking for a test, read those and logs already in `seen.json` too.
-4. Never tried: cassette and minidisc tape styles; the tracks' own outputs staying dry (USB); live playing through a track (likely bypasses the slot); tails stop when the tape stops.
-5. Housekeeping: `probe/probe.cpp` is stage 1's and stale; `build.py` uses `~/open-field` as it stands (pin a commit, as Faust's does); a licence and personal details only before going public; bring ZooQ in once its phase 8 is done (the repo has v14; the unit runs v15).
+1. **Mockup of the new page**: the list, two slots a track, four knobs for the effect's values, where the amount goes. Agree it with the owner before building.
+2. **Host pack effects** in the slot (two a track, by name in the tape, a cost budget), emulator, then the unit.
+3. **Emulator test: stock effects on a tape track**, after 2.
+4. Later: the TimeShaper-like effect, only in insert's list; the cheaper filter (shelved, see above).
+5. Version 6: done, passed on the unit. The mark's place and size were agreed with the owner from a mockup first: show a mockup before changing what the unit's screen shows.
+6. Version 5's unit test: done, passed (see the table). Two of its logs are named `log_1970-01-01_*` (no clock at boot) and were read before the test was described: when looking for a test, read those and logs already in `seen.json` too.
+7. Never tried: the tracks' own outputs staying dry (USB); live playing through a track (likely bypasses the slot); tails stop when the tape stops. (The four tape styles: all screen 27 in the emulator; the sound path does not depend on them.)
+8. Housekeeping: `probe/probe.cpp` is stage 1's and stale; `build.py` uses `~/open-field` as it stands (pin a commit, as Faust's does); a licence and personal details only before going public; bring ZooQ in once its phase 8 is done (the repo has v14; the unit runs v15).
 
 ## Rules agreed with the owner
 
