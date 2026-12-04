@@ -385,8 +385,22 @@ static volatile int fxpage_asks, fxpage_ends;           // spike: red's click on
 static u32 tap_ms;
 static int tap;                                         // the help key is down and may be a short press
 
+// Probe (spike): every knob event on insert's page, as the base hands it, for the 24 gestures. The key thread writes an
+// entry and then the count; the frame function logs what is new. Only looks: the page does what it did.
+struct ProbeEvent { u32 what, key, shift, ms; int turn; };
+enum { PROBE_EVENTS = 64 };
+static ProbeEvent probe_ring[PROBE_EVENTS];
+static volatile u32 probe_written;
+
 extern "C" int insert_input(const Op1fInput* e) {
     if (e->bytes < 36u) return 0;
+    if (e->mine && (e->key < (u32)KNOBS || (e->key >= (u32)CLICK0 && e->key < (u32)(CLICK0 + KNOBS)) || (e->key >= (u32)PRESS0 && e->key < (u32)(PRESS0 + KNOBS)))) {
+        u32 n = probe_written;
+        ProbeEvent* p = &probe_ring[n % PROBE_EVENTS];
+        p->what = e->what; p->key = e->key; p->shift = e->shift; p->turn = e->turn; p->ms = op1f_ms();
+        asm volatile("" ::: "memory");
+        probe_written = n + 1;
+    }
     if (e->what == (u32)OP1F_DOWN && e->key == (u32)KEY_HELP) {
         if (e->mine) { tap = 0; op1f_page_close(&op1f_card_insert); return 1; }
         tap = e->mode == (u32)MODE_TAPE;
@@ -732,5 +746,15 @@ extern "C" void insert_frame(const Op1fFrame* now) {
     tape_keep(now->ms);
     if (now->page == &op1f_card_insert && now->canvas) paint(now->canvas, track);
     else if (!now->page && now->canvas && now->mode == (u32)MODE_TAPE && now->screen == (u32)SCREEN_TAPE) mark(now->canvas, track);
+    {   // the probe's new events
+        static u32 probe_read;
+        u32 n = probe_written;
+        if (n - probe_read > (u32)PROBE_EVENTS) probe_read = n - PROBE_EVENTS;
+        for (; probe_read != n; ++probe_read) {
+            const ProbeEvent* p = &probe_ring[probe_read % PROBE_EVENTS];
+            static const char* const WHAT[5] = { "?", "down", "down-shift", "up", "turn" };
+            op1f_log(3, LOG_FILE, 40, "insert probe: %u %s key %u shift %u turn %d at %u ms", probe_read, p->what < 5u ? WHAT[p->what] : "?", p->key, p->shift, p->turn, p->ms);
+        }
+    }
     say(now->ms);
 }
