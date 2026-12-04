@@ -4,13 +4,35 @@
  "device": "OP-1 Field",
  "firmware_version": "1.7.3+0",
  "cpu": "bf703",
- "about": ["The one place where the pack `insert` changes OS 1.7.3+0 of the OP-1 Field. No byte of the firmware is in this file."],
+ "about": [
+  "The one place where the pack `insert` changes OS 1.7.3+0 of the OP-1 Field. No byte of the firmware is in this file."
+ ],
  "stock_sha256": "d134eb1ac7ad88e8370d988329cd5d7419f016005b1d269034f9cf7166fad0ec",
  "stock_bytes": 2079016,
  "module_base": "0x8d2e4234",
  "reserved_bytes": 2097152,
  "patches": [
-  {"address": "0x8f01f4e0", "length": 8, "sum": "0x5137f483", "group": "insert", "name": "The entry of the tape mixer, which filters the stereo sums of the tape. The tape's audio driver is its one caller."}
+  {
+   "address": "0x8f01f4e0",
+   "length": 8,
+   "sum": "0x5137f483",
+   "group": "insert",
+   "name": "The entry of the tape mixer, which filters the stereo sums of the tape. The tape's audio driver is its one caller."
+  },
+  {
+   "address": "0x8d515cea",
+   "length": 8,
+   "sum": "0x4d2eefc1",
+   "group": "insert",
+   "name": "An effect page's update, synth: the load of the slots' block of eight words (P2 = 0x119036e0), before the slot's offset in P1 is added."
+  },
+  {
+   "address": "0x8d5159da",
+   "length": 8,
+   "sum": "0x4672a8fc",
+   "group": "insert",
+   "name": "An effect page's update, drum: the load of the slots' block (P2 = 0x119039e0), before the slot's offset in P1 is added."
+  }
  ],
  "image": [],
  "tables": [
@@ -19,7 +41,30 @@
    "part": "insert",
    "symbol": "op1f_boot_table",
    "entries": [
-    {"address": "0x8f01f4e0", "form": "jump", "target": "op1f_insert_entry", "room": "op1f_insert_room", "copies": 8, "does": "Calls ours at the point where the tracks' outputs and the sums are ready, then goes on into the firmware's function through a trampoline of eight bytes."}
+    {
+     "address": "0x8f01f4e0",
+     "form": "jump",
+     "target": "op1f_insert_entry",
+     "room": "op1f_insert_room",
+     "copies": 8,
+     "does": "Calls ours at the point where the tracks' outputs and the sums are ready, then goes on into the firmware's function through a trampoline of eight bytes."
+    },
+    {
+     "address": "0x8d515cea",
+     "form": "jump",
+     "target": "op1f_insert_fxread_synth_entry",
+     "room": "op1f_insert_room_synth",
+     "copies": 8,
+     "does": "While insert shows a tape track's stock page, P1 is set so that the page reads the track's words; then the load as it was."
+    },
+    {
+     "address": "0x8d5159da",
+     "form": "jump",
+     "target": "op1f_insert_fxread_drum_entry",
+     "room": "op1f_insert_room_drum",
+     "copies": 8,
+     "does": "The same for the drum's block."
+    }
    ]
   }
  ]

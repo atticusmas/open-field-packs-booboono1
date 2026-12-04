@@ -30,3 +30,72 @@ op1f_insert_entry:
 op1f_insert_room:
     .space 16
 .size op1f_insert_room, .-op1f_insert_room
+
+/* Spike: the stock effect's page in tape mode reads a tape track's eight words. At 0x8d515cea (synth) and 0x8d5159da
+ * (drum) the page's update loads its block's address into P2 (P2 = 0x119036e0 / 0x119039e0), then adds P1 (the slot
+ * times 32). While insert shows a track's stock page, op1f_insert_fxread_synth/_drum holds the track's words less the
+ * block, and P1 is set to it, so the sum lands on the track's words. P2 is dead here (the displaced load writes it),
+ * so it carries the jump to the room; ASTAT and R0 are kept.
+ */
+.text
+.align 2
+.global op1f_insert_fxread_synth_entry
+.type op1f_insert_fxread_synth_entry, STT_FUNC
+op1f_insert_fxread_synth_entry:
+    [--SP] = ASTAT;
+    [--SP] = R0;
+    P2.H = op1f_insert_fxread_synth;
+    P2.L = op1f_insert_fxread_synth;
+    R0 = [P2];
+    CC = R0 == 0;
+    IF CC JUMP .Lfs_go;
+    P1 = R0;
+.Lfs_go:
+    R0 = [SP++];
+    ASTAT = [SP++];
+    P2.H = op1f_insert_room_synth;
+    P2.L = op1f_insert_room_synth;
+    JUMP (P2);
+.size op1f_insert_fxread_synth_entry, .-op1f_insert_fxread_synth_entry
+
+.global op1f_insert_fxread_drum_entry
+.type op1f_insert_fxread_drum_entry, STT_FUNC
+op1f_insert_fxread_drum_entry:
+    [--SP] = ASTAT;
+    [--SP] = R0;
+    P2.H = op1f_insert_fxread_drum;
+    P2.L = op1f_insert_fxread_drum;
+    R0 = [P2];
+    CC = R0 == 0;
+    IF CC JUMP .Lfd_go;
+    P1 = R0;
+.Lfd_go:
+    R0 = [SP++];
+    ASTAT = [SP++];
+    P2.H = op1f_insert_room_drum;
+    P2.L = op1f_insert_room_drum;
+    JUMP (P2);
+.size op1f_insert_fxread_drum_entry, .-op1f_insert_fxread_drum_entry
+
+.section .bss
+.balign 4
+.global op1f_insert_room_synth
+.type op1f_insert_room_synth, STT_OBJECT
+op1f_insert_room_synth:
+    .space 16
+.size op1f_insert_room_synth, .-op1f_insert_room_synth
+.global op1f_insert_room_drum
+.type op1f_insert_room_drum, STT_OBJECT
+op1f_insert_room_drum:
+    .space 16
+.size op1f_insert_room_drum, .-op1f_insert_room_drum
+.global op1f_insert_fxread_synth
+.type op1f_insert_fxread_synth, STT_OBJECT
+op1f_insert_fxread_synth:
+    .space 4
+.size op1f_insert_fxread_synth, .-op1f_insert_fxread_synth
+.global op1f_insert_fxread_drum
+.type op1f_insert_fxread_drum, STT_OBJECT
+op1f_insert_fxread_drum:
+    .space 4
+.size op1f_insert_fxread_drum, .-op1f_insert_fxread_drum

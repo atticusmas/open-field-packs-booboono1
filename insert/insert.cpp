@@ -249,9 +249,6 @@ static void stock_run(int t, int type, i32* left, i32* right, int a, int b) {
     Stock* k = &stock[t];
     void* obj = k->obj;
     if (!obj || k->type != type) return;                // not built yet: the buffers stay dry
-    int va = a * 512, vb = b * 512;
-    k->words[0] = (u32)(va > 32767 ? 32767 : va) << 16;
-    k->words[1] = (u32)(vb > 32767 ? 32767 : vb) << 16;
     StockProcessFn process = (StockProcessFn)(*(u32**)obj)[2];
     switch (k->kind) {
     case KIND_DELAY: { u32 saved = STOCK_DELAY_TABLE[0]; STOCK_DELAY_TABLE[0] = (u32)k->region; process(obj, left, right, k->words); STOCK_DELAY_TABLE[0] = saved; break; }
@@ -266,6 +263,47 @@ static void stock_run(int t, int type, i32* left, i32* right, int a, int b) {
     default: process(obj, left, right, k->words); break;
     }
     ++stock_calls;
+}
+
+// ---------------------------------------------------------------- spike: the stock effect's page in tape mode
+//
+// The tape's controller answers the screen the firmware shows through the word +0x24 of its table (0x8401023c:
+// 0x8c0c1ac8, screen 27). While a track's stock page is wanted, our function in that word answers the effect's screen
+// (screen_of 0x8fc273f0) instead, and the firmware's request (0x8c0b2554, with interrupts masked) shows it.
+typedef u32 (*ScreenGetFn)(void* self);
+typedef u32 (*ScreenOfFn)(u32 type);
+typedef void (*RequestFn)();
+#define TAPE_VTABLE_SCREEN ((volatile u32*)(0x8401023cu + 0x24u))
+static volatile u32 tape_screen_orig;                   // what stood in the word before ours
+static volatile int fxpage_screen;                      // the screen to answer, 0: the tape's own
+static volatile int fxpage_track = -1;
+extern "C" volatile u32 op1f_insert_fxread_synth OP1F_NAMED("op1f_insert_fxread_synth");
+extern "C" volatile u32 op1f_insert_fxread_drum OP1F_NAMED("op1f_insert_fxread_drum");
+static volatile int fx_turn[2][4];                      // turns taken over the stock page: [0] plain, [1] with shift; 1024 a step
+typedef u32 (*KnobMoveFn)(u32 delta, u32 row, u32* word);   // 0x8d511d24: moves a word by the knob row of its effect
+#define STOCK_KNOB_MOVE ((KnobMoveFn)0x8d511d24u)
+#define STOCK_KNOB_ROWS 0x840afe60u                      // 48 bytes a type, 6 a knob
+
+extern "C" u32 insert_tape_screen(void* self) OP1F_NAMED("insert_tape_screen");
+extern "C" u32 insert_tape_screen(void* self) {
+    int s = fxpage_screen;
+    if (s) return (u32)s;
+    return ((ScreenGetFn)tape_screen_orig)(self);
+}
+
+static void fxpage_request() {
+    u32 mask;
+    asm volatile("cli %0;" : "=d"(mask) : : "memory");
+    ((RequestFn)0x8c0b2554u)();
+    asm volatile("sti %0;" : : "d"(mask) : "memory");
+}
+
+static void fxpage_hook() {
+    if (tape_screen_orig) return;
+    u32 now = *TAPE_VTABLE_SCREEN;
+    tape_screen_orig = now;
+    *TAPE_VTABLE_SCREEN = (u32)&insert_tape_screen;
+    op1f_log(3, LOG_FILE, 30, "insert fxpage: the tape's screen word held %08x, ours now", now);
 }
 
 extern "C" void op1f_insert_block() {
@@ -332,6 +370,7 @@ extern "C" void op1f_insert_block() {
 static volatile int turned[KNOBS];                      // steps since the start, totals only this function writes
 static volatile int taps;                               // short presses of the help key
 static volatile int resets[KNOBS];                      // shift and a knob's click, totals only this function writes
+static volatile int fxpage_asks, fxpage_ends;           // spike: red's click on the page, help's tap over the stock page
 static u32 tap_ms;
 static int tap;                                         // the help key is down and may be a short press
 
@@ -346,13 +385,20 @@ extern "C" int insert_input(const Op1fInput* e) {
     if (e->what == (u32)OP1F_UP) {
         if (e->key != (u32)KEY_HELP) return 0;
         if (tap && op1f_ms() - tap_ms < (u32)TAP_MS) {
+            if (fxpage_screen) { ++fxpage_ends; tap = 0; return 0; }
             ++taps;                                     // the frame function opens the page: the mode is the overlay's still
         }
         tap = 0;
         return 0;
     }
     tap = 0;                                            // another key or knob while it is held: not a short press
+    if (fxpage_screen && e->what == (u32)OP1F_TURN && e->key < (u32)KNOBS) {
+        int f = e->shift ? 1 : 0;
+        fx_turn[f][e->key] = fx_turn[f][e->key] + e->turn;
+        return 1;
+    }
     if (!e->mine) return 0;
+    if (e->what == (u32)OP1F_DOWN && !e->shift && e->key == (u32)(CLICK0 + 3)) { fxpage_asks = fxpage_asks + 1; return 1; }
     if ((e->what == (u32)OP1F_DOWN_SHIFT || (e->what == (u32)OP1F_DOWN && e->shift)) && e->key >= (u32)CLICK0 && e->key < (u32)(CLICK0 + KNOBS)) {
         resets[e->key - CLICK0] = resets[e->key - CLICK0] + 1;
         return 1;
@@ -602,6 +648,50 @@ extern "C" void insert_frame(const Op1fFrame* now) {
     }
     tape_load();
     stock_frame();
+    {   // spike: the stock page
+        static int seen_asks, seen_ends;
+        int asks = fxpage_asks, ends = fxpage_ends;
+        if (asks != seen_asks) {
+            seen_asks = asks;
+            int t = SELECTED_TRACK;
+            int ty = t >= 0 && t < TRACKS ? want[t].type : 0;
+            int st = ty > 0 && ty < (int)EFFECT_COUNT ? EFFECTS[ty].stock : -1;
+            if (st >= 0 && stock[t].type == st) {
+                fxpage_hook();
+                op1f_insert_fxread_synth = (u32)stock[t].words - 0x119036e0u;
+                op1f_insert_fxread_drum = (u32)stock[t].words - 0x119039e0u;
+                u32 scr = ((ScreenOfFn)0x8fc273f0u)((u32)st);
+                op1f_page_close(&op1f_card_insert);
+                fxpage_track = t;
+                fxpage_screen = (int)scr;
+                fxpage_request();
+                op1f_log(3, LOG_FILE, 31, "insert fxpage: track %d type %d: screen %u asked", t + 1, st, scr);
+            }
+        }
+        if (fxpage_screen && now->mode != (u32)MODE_TAPE) ++ends;     // another mode: the page ends there
+        if (ends != seen_ends) {
+            seen_ends = ends;
+            op1f_insert_fxread_synth = 0;
+            op1f_insert_fxread_drum = 0;
+            fxpage_screen = 0;
+            fxpage_track = -1;
+            fxpage_request();
+            op1f_log(3, LOG_FILE, 32, "insert fxpage: back to the tape's screen");
+        }
+        static int seen_turn[2][4];
+        int t = fxpage_track;
+        for (int f = 0; f < 2; ++f)
+            for (int k = 0; k < 4; ++k) {
+                int v = fx_turn[f][k], d = v - seen_turn[f][k];
+                seen_turn[f][k] = v;
+                if (!d || !fxpage_screen || t < 0 || stock[t].type < 0) continue;
+                short d16 = (short)d;
+                if (f) d16 = (short)(d16 >> 4);                 // shift: the fine turn, as the sound's controller makes it
+                u32* w = &stock[t].words[k];
+                STOCK_KNOB_MOVE((u32)(unsigned short)d16, STOCK_KNOB_ROWS + (u32)stock[t].type * 48u + (u32)k * 6u, w);
+                op1f_log(3, LOG_FILE, 33, "insert fxpage: track %d knob %d%s by %d: word %08x", t + 1, k, f ? " fine" : "", (int)d16, *w);
+            }
+    }
     int track = SELECTED_TRACK;
     reset(track, now->ms);
     knobs(track, now->ms);

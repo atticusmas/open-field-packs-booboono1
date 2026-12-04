@@ -11,6 +11,8 @@
 .type op1f_boot_table, STT_OBJECT
 op1f_boot_table:
     .long 0x00080014, 0x8f01f4e0, op1f_insert_entry, 0x5137f483, op1f_insert_room    /* Calls ours at the point where the tracks' outputs and the sums are ready, then goes on into the firmware's function through a trampoline of eight bytes. */
+    .long 0x00080014, 0x8d515cea, op1f_insert_fxread_synth_entry, 0x4d2eefc1, op1f_insert_room_synth    /* While insert shows a tape track's stock page, P1 is set so that the page reads the track's words; then the load as it was. */
+    .long 0x00080014, 0x8d5159da, op1f_insert_fxread_drum_entry, 0x4672a8fc, op1f_insert_room_drum    /* The same for the drum's block. */
 .size op1f_boot_table, .-op1f_boot_table
 .global op1f_boot_table_end
 .type op1f_boot_table_end, STT_OBJECT
