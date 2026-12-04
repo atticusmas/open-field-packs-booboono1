@@ -1,7 +1,7 @@
 {
-  "about": "Stage 2 of a per-track insert slot: one tape track of 1 to 4 at half its level, picked in the settings.",
+  "about": "An insert effect slot on each of the tape tracks 1 to 4, with a low-pass. In tape mode a short press of the help key opens its page.",
   "name": "insert",
-  "version": 4,
+  "version": 5,
   "interface": 1,
   "build": "build_track_insert",
   "sources": [
@@ -15,29 +15,22 @@
   "exports": [],
   "pictures": [],
   "card": {
-    "level": 6,
+    "level": 7,
     "frame": "insert_frame",
     "pick": null,
     "pictures": false,
-    "input": null,
+    "input": "insert_input",
     "asks": [
       {
-        "kind": "options",
+        "kind": "keeps",
         "name": "insert",
-        "changed": null,
-        "open": null,
-        "options": [
+        "changed": "insert_changed",
+        "keys": [
           {
-            "name": "half",
-            "choices": [
-              "off",
-              "T1",
-              "T2",
-              "T3",
-              "T4"
-            ],
-            "first": 0,
-            "category": "packs"
+            "name": "insert_fx",
+            "files": [
+              "tape"
+            ]
           }
         ]
       }

@@ -7,27 +7,28 @@
  * of them a name stands for; 0 for each the pack has not.
  * Level 2 (module/build_m2_card.h): behind those three, the function a key or a knob is offered to.
  * Level 3 (module/build_m3_card.h): behind it, the pack's list of folders and how many it holds; the list follows the card.
- * Level 4: behind them, the pack's list of asks and how many it holds. Level 6 (module/build_r4_card.h): an ask is
- * a sequencer, the notes heard, a sound stage, working memory or pictures that take a place; the list follows the
- * card, each ask's table follows the list, and the list of names of an ask of places follows its table.
+ * Level 4: behind them, the pack's list of asks and how many it holds. Level 7 (module/build_r4_card.h): an ask is
+ * a sequencer, the notes heard, a sound stage, working memory, pictures that take a place or values kept in the
+ * unit's files; the list follows the card, each ask's table follows the list, and the list of names of an ask of
+ * places follows its table.
  */
 .section .rodata
 .balign 4
 .global op1f_card_insert_level
 .type op1f_card_insert_level, STT_OBJECT
 op1f_card_insert_level:
-    .long op1f_level_6
+    .long op1f_level_7
 .size op1f_card_insert_level, .-op1f_card_insert_level
 .global op1f_card_insert
 .type op1f_card_insert, STT_OBJECT
 op1f_card_insert:
-    .long 0x44524143, 64, 6, 4
+    .long 0x44524143, 64, 7, 5
     .ascii "insert"
     .fill 10, 1, 0
     .long insert_frame
     .long 0
     .long 0
-    .long 0
+    .long insert_input
     .long 0
     .long 0
     .long op1f_card_insert_asks
@@ -36,33 +37,20 @@ op1f_card_insert:
 .global op1f_card_insert_asks
 .type op1f_card_insert_asks, STT_OBJECT
 op1f_card_insert_asks:
-    .long 10, 708, op1f_card_insert_ask_0
+    .long 6, 324, op1f_card_insert_ask_0
 .size op1f_card_insert_asks, .-op1f_card_insert_asks
 .global op1f_card_insert_ask_0
 .type op1f_card_insert_ask_0, STT_OBJECT
 op1f_card_insert_ask_0:
-    .long 708
+    .long 324
     .ascii "insert"
     .fill 10, 1, 0
     .long 0
     .long 0
-    .long 0
+    .long insert_changed
     .long 1
-    .ascii "half"
-    .fill 12, 1, 0
-    .long 1281
-    .ascii "off"
-    .fill 5, 1, 0
-    .ascii "T1"
-    .fill 6, 1, 0
-    .ascii "T2"
-    .fill 6, 1, 0
-    .ascii "T3"
-    .fill 6, 1, 0
-    .ascii "T4"
-    .fill 6, 1, 0
-    .fill 8, 1, 0
-    .fill 8, 1, 0
-    .fill 8, 1, 0
-    .fill 588, 1, 0
+    .ascii "insert_fx"
+    .fill 23, 1, 0
+    .long 4
+    .fill 252, 1, 0
 .size op1f_card_insert_ask_0, .-op1f_card_insert_ask_0
