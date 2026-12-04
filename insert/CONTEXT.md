@@ -84,6 +84,15 @@ Faust's `fx train` (github LaP0573/open-field-packs, MIT; read in the scratchpad
 
 Part 2, still open and the hard one: **the effect's own page** for such an instance. fx train gets a stock page only by making a wagon the sound's own effect (stock's slot: its type word, eight words at `0x119036e0 + 0x20 slot`, its on byte, the object at `0x84a03c84`), so stock's page and knobs edit it. A tape track has no such slot.
 
+## The stock test, part 2: the page (2026-12-04, emulator, findings so far)
+
+Tools in the scratchpad: a copy of the emulator whose `--watch` also logs reads (`core/emu_bus.h`'s `bus_read*` and `src/emu.c`; never put into open-field), and `--dump-at` for the firmware's memory to disassemble (bfin-elf-objdump reads Blackfin+'s new instructions as ILLEGAL). Disk: the emulator's own, without `fx train.pack` and `wagons.pack` (with them T3 shows the train).
+
+- A sound's effect page reads the slot's eight words straight from the audio side's block, `0x119036e0 + 32 x slot` (synth) or `0x119039e0 + 32 x slot` (drum), once a frame (the delay's page: code at `0x8d515cf4`..`0x8d515d68`, `P2 = 0x119036e0 + (R7 << 5)`, R7 the slot), and keeps them as floats in its own object. One function serves synth and drum (`0x8d5159da` loads the drum's block). The master's block is `0x11903be0`.
+- A knob turn on the page writes the word in the same block (delay: `0x8d511d86`); the controller works out where (`0x8c0cf6f0` synth, `0x8c0cf6e8` drum, by their immediates).
+- The blocks' addresses are immediates in the code, not pointers: synth 5 code sites (`8c0cf6f0 8d4f641e 8d504bc0 8d515cea 8f00feb2`), drum 4 (`8c0cf6e8 8d4f4eee 8d5159da 8f00fc34`), master 8. None is within 64 bytes of fx train's 21 patches.
+- So a stock page for a tape track's instance needs patches, all in the display and key code: (1) the page's read and the knob's write pointed at the track's words while insert's page asks for it, stock's block otherwise; (2) the effect's screen (`screen_of(type)`) shown in tape mode, which the tape's controller never asks for; (3) what a page animates from the effect's object (the delay's reels, input meters) pointed at the track's instance. (2) and (3) are not yet looked into.
+
 ## What still needs to be done
 
 1. **Mockup of insert's chain page** (the mockup of 2026-12-04 gave the four knobs to the effect's values: superseded by the design rule above). Agree it with the owner before building.
