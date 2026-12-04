@@ -39,6 +39,7 @@ An open-field pack for his OP-1 Field (OS 1.7.3): an insert FX slot on tape trac
 | 3 exact + glide | 0 wrong in 766k blocks | tests passed; froze once under a heavy patch (overload, T4 on, crackle); a later log shows 35 late blocks at tape start, 29 over by at most insert's 19 us: insert can tip a full unit |
 | 4 cheap path + valve | 0 wrong; valve closes at 75 %+ burn, not at 60 % | 7 min 20 play, valve never closed, ~3,600 cycles avg (0.6 %) |
 | 5 slot + low-pass + page | 0 wrong (77k blocks); filter bit-identical chip vs Mac; one LP 9,100 avg / 13,500 peak cycles, four LP 25,300 / 33,800 (4.4 / 5.8 %) | page opened, effects set and kept per tape; cost seen 11,000-26,000 cycles a block with several slots (log lines `insert: effects ...`) |
+| 5, unit test (2026-12-04 morning) | | passed. Four low-passes 21,900 avg / 33,700 peak cycles (3.8 / 5.9 %); three 17,000 avg. The exact path ran (41 and 22 blocks), nothing heard. Settings kept over two restarts and a tape switch (a tape without slots loads empty). Valve never closed. The owner: sweeps, resonance, switching and a take recorded with an effect on all sounded fine |
 
 Bugs found and fixed along the way: clipping mix (v2), short glide (v2), counter races, a valve that would close falsely after ~3 min (clock 581,007 vs 581,000), half of help presses lost (`ms | 1` wrap), a DC offset at low cutoffs, rough cutoff sweeps.
 
@@ -50,8 +51,8 @@ After a tape switch tape 5 sounded quieter and thinner, even with every insert s
 
 1. **Version 6 (offered, not yet asked for):** a mark on the tape screen when a slot is on; LEVEL starts at 100 % (or drop it); the low-pass starts fully open; a quick reset (e.g. shift + red click); knob values in the log lines (`insert: effects ...` shows types only).
 2. **Cheaper filter** (hand-written assembly; keep a CSYNC behind any loop: `~/open-field/emulator/docs/FREEZE-ADVISORY.md`). Four low-passes cost too much for a loaded unit.
-3. **Finish version 5's unit test:** sweeps and resonance by ear, switching effects for clicks, four filters' real cost, a tape switch and a restart (settings kept), a take recorded with an effect on.
-4. Never tried: the exact (loud) path on a unit; cassette and minidisc tape styles; the tracks' own outputs staying dry (USB); live playing through a track (likely bypasses the slot); tails stop when the tape stops.
+3. **Version 5's unit test: done, passed** (see the table). Two of its logs are named `log_1970-01-01_*` (no clock at boot) and were read before the test was described: when looking for a test, read those and logs already in `seen.json` too.
+4. Never tried: cassette and minidisc tape styles; the tracks' own outputs staying dry (USB); live playing through a track (likely bypasses the slot); tails stop when the tape stops.
 5. Housekeeping: `probe/probe.cpp` is stage 1's and stale; `build.py` uses `~/open-field` as it stands (pin a commit, as Faust's does); a licence and personal details only before going public; bring ZooQ in once its phase 8 is done (the repo has v14; the unit runs v15).
 
 ## Rules agreed with the owner
