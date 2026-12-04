@@ -18,13 +18,16 @@ extern "C" void op1f_soak_block() {
     if ((n & 7) == 0) { u32 r = (rnd() >> 8) & 7; chosen = r >= 4 ? 0 : (int)r + 1; }
     if ((n & 63) == 0) chosen = 0;
     int loud = (n & 3) == 3;
+    int down = (int)((rnd() >> 10) & 7);                // how quiet the loud block is: 0 (clips) to 7, across the 6 dB rule
+    tripped = 0;
+    late = 0;                                           // the harness is slow: the valve is tried elsewhere
     i32* out = STOCK_TRACK_OUTPUT(0);
     for (int s = 0; s < 2; ++s)
         for (int i = 0; i < SAMPLES; ++i) {
             i32 chain = 0, ext = (n & 16) ? (i32)(rnd() >> 6) - (1 << 25) : 0;
             for (int t = 0; t < TRACKS; ++t) {
                 i32* o = out + t * 128 + s * SAMPLES + i;
-                if (loud) *o = (i32)rnd();
+                if (loud) *o = (i32)rnd() >> down;
                 outs[t][s][i] = *o;
                 chain = add_s(chain, *o);
             }

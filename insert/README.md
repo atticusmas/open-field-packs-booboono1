@@ -3,7 +3,7 @@
 A per-track insert FX slot for the tape of the OP-1 Field, as an open-field pack (OS 1.7.3). Work in stages:
 
 1. A hook that does nothing (version 1).
-2. **One track at half its level (version 3, this one).** Off at first; picked in the settings: shift + COM, T1, PACKS, insert.
+2. **One track at half its level (version 4, this one).** Off at first; picked in the settings: shift + COM, T1, PACKS, insert.
 3. A slot with a low-pass filter, and a page for track and amount.
 
 Tracks 1-4 only. Tracks 5-8 need a change in `8 tracks`.
@@ -29,3 +29,7 @@ Version 3 (stage 2): emulator only, with base 54's set. It makes the tape's satu
 - Switching: the worst jump is -61.7 dB from the peak (-37.4 dB with the 1.5 ms glide of version 2, 0 dB with a hard switch).
 - The emulator's checks of the chip's hazards name the same places with and without the pack, none in it; no new kind of error line in three seeds.
 - Cost with the emulator's model of the unit's timing: 13,041 cycles a block at most in the last 4 s, 9,073 on average (about 1.6 % of a block); a track that plays only. A unit's figures are not known.
+
+Version 3 ran on a unit on 2026-12-03 (base 54). The owner reports the tests of playback, each track, switching, level and pan, loud tapes, transport, recording, tracks 5 to 8 and the kept setting as passed. Cost on the unit: 7,490 cycles a block on average, 13,800 at most (1.3 % and 2.4 %). The unit froze once, under a heavy patch (audio load 81.5 %, peaks 88.3 %, with the tape stopped), as recording started with T4 on and the sound crackling: the screen, keys and USB stopped and the sound went on. Likely overload; what share the pack had is not known, and the same patch without it was not tried.
+
+Version 4: emulator only. A cheap way where nothing is near clipping (the long way otherwise), a valve for overload, a log line without a limit. The harness: 0 wrong in 409,188 blocks of three random sessions (before the valve's numbers changed) and 36,121 after. Against a tape recorded at half level as version 3 (-136 dB or better; loud -154 dB). Cost with the emulator's timing: about 5,200 cycles on average, 9,200 at most (version 3: 9,070 and 13,041). The valve: open with 60 % of a block burned on the audio thread, closed at 75 % and 90 %; open through a 7-minute play and a 90-second random session with the emulator's timing (the final build). The first draft of the valve would have closed on a clock 7 cycles off, after some 3 minutes; the final one was held to 8 simulated hours of it. The three 4-minute random sessions with the chip's hazard checks ran on that draft, whose sound path is the same.
