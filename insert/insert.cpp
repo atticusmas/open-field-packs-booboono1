@@ -636,6 +636,39 @@ static void say(u32 ms) {
     worst_gap = 0;
 }
 
+// The stock page of track t, if its slot holds a stock effect whose instance is built: the reads pointed at its words
+// and type, and its screen asked. Also from one track's page to another's (a new type is a new screen).
+static int fxpage_open(int t) {
+    int ty = t >= 0 && t < TRACKS ? want[t].type : 0;
+    int st = ty > 0 && ty < (int)EFFECT_COUNT ? EFFECTS[ty].stock : -1;
+    if (st < 0 || stock[t].type != st) return 0;
+    fxpage_hook();
+    op1f_insert_fxread_synth = (u32)stock[t].words - 0x119036e0u;
+    op1f_insert_fxread_drum = (u32)stock[t].words - 0x119039e0u;
+    fxpage_type = (u32)st;
+    op1f_insert_fxtype_synth = ((u32)&fxpage_type - 0x11904794u) >> 2;
+    op1f_insert_fxtype_drum = ((u32)&fxpage_type - 0x119047b4u) >> 2;
+    u32 scr = ((ScreenOfFn)0x8fc273f0u)((u32)st);
+    fxpage_track = t;
+    fxpage_screen = (int)scr;
+    fxpage_request();
+    op1f_log(3, LOG_FILE, 31, "insert fxpage: track %d type %d: screen %u asked", t + 1, st, scr);
+    return 1;
+}
+
+static void fxpage_end() {
+    op1f_insert_fxread_synth = 0;
+    op1f_insert_fxread_drum = 0;
+    op1f_insert_fxtype_synth = 0;
+    op1f_insert_fxtype_drum = 0;
+    fxpage_screen = 0;
+    fxpage_track = -1;
+    fxpage_request();
+    op1f_log(3, LOG_FILE, 32, "insert fxpage: back to the tape's screen");
+}
+
+static int reopen;                                      // insert's page asked again by the frame function (a track without a stock page)
+
 extern "C" void insert_frame(const Op1fFrame* now) {
     if (now->bytes < 40u) return;
     if (!started) { started = 1; all_off(); }
@@ -643,7 +676,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
     // open whose mode changes before its next frame: so it is asked again every OPEN_MS until the page is up.
     static int opened, wish;
     static u32 wish_ms, asked_ms;
-    if (taps != opened) { opened = taps; wish = 1; wish_ms = now->ms; asked_ms = now->ms; }
+    if (taps + reopen != opened) { opened = taps + reopen; wish = 1; wish_ms = now->ms; asked_ms = now->ms; }
     if (wish && (now->page == &op1f_card_insert || now->ms - wish_ms > (u32)OPEN_MOST_MS)) wish = 0;
     if (wish && now->mode == (u32)MODE_TAPE && now->ms - asked_ms >= (u32)OPEN_MS) {
         asked_ms = now->ms;
@@ -657,35 +690,10 @@ extern "C" void insert_frame(const Op1fFrame* now) {
         if (asks != seen_asks) {
             seen_asks = asks;
             int t = SELECTED_TRACK;
-            int ty = t >= 0 && t < TRACKS ? want[t].type : 0;
-            int st = ty > 0 && ty < (int)EFFECT_COUNT ? EFFECTS[ty].stock : -1;
-            if (st >= 0 && stock[t].type == st) {
-                fxpage_hook();
-                op1f_insert_fxread_synth = (u32)stock[t].words - 0x119036e0u;
-                op1f_insert_fxread_drum = (u32)stock[t].words - 0x119039e0u;
-                fxpage_type = (u32)st;
-                op1f_insert_fxtype_synth = ((u32)&fxpage_type - 0x11904794u) >> 2;
-                op1f_insert_fxtype_drum = ((u32)&fxpage_type - 0x119047b4u) >> 2;
-                u32 scr = ((ScreenOfFn)0x8fc273f0u)((u32)st);
-                op1f_page_close(&op1f_card_insert);
-                fxpage_track = t;
-                fxpage_screen = (int)scr;
-                fxpage_request();
-                op1f_log(3, LOG_FILE, 31, "insert fxpage: track %d type %d: screen %u asked", t + 1, st, scr);
-            }
+            if (fxpage_open(t)) op1f_page_close(&op1f_card_insert);
         }
-        if (fxpage_screen && now->mode != (u32)MODE_TAPE) ++ends;     // another mode: the page ends there
-        if (ends != seen_ends) {
-            seen_ends = ends;
-            op1f_insert_fxread_synth = 0;
-            op1f_insert_fxread_drum = 0;
-            op1f_insert_fxtype_synth = 0;
-            op1f_insert_fxtype_drum = 0;
-            fxpage_screen = 0;
-            fxpage_track = -1;
-            fxpage_request();
-            op1f_log(3, LOG_FILE, 32, "insert fxpage: back to the tape's screen");
-        }
+        if (ends != seen_ends) { seen_ends = ends; if (fxpage_screen) fxpage_end(); }
+        if (fxpage_screen && now->mode != (u32)MODE_TAPE) fxpage_end();   // another mode: the page ends there
         static int seen_turn[2][4];
         int t = fxpage_track;
         for (int f = 0; f < 2; ++f)
@@ -699,6 +707,14 @@ extern "C" void insert_frame(const Op1fFrame* now) {
                 STOCK_KNOB_MOVE((u32)(unsigned short)d16, STOCK_KNOB_ROWS + (u32)stock[t].type * 48u + (u32)k * 6u, w);
                 op1f_log(3, LOG_FILE, 33, "insert fxpage: track %d knob %d%s by %d: word %08x", t + 1, k, f ? " fine" : "", (int)d16, *w);
             }
+        // T1 to T4 still reach the tape's controller while the page shows: the page follows the selected track, to that
+        // track's stock page when its slot holds a built stock effect, else back to insert's page.
+        int sel = SELECTED_TRACK;
+        if (fxpage_screen && sel != fxpage_track && !fxpage_open(sel)) {
+            op1f_log(3, LOG_FILE, 34, "insert fxpage: track %d has no stock page: insert's page", sel + 1);
+            fxpage_end();
+            ++reopen;
+        }
     }
     int track = SELECTED_TRACK;
     reset(track, now->ms);
