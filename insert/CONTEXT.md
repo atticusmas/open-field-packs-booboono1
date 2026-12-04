@@ -73,11 +73,22 @@ The owner, later the same day:
 
 **Design rule (The owner):** insert's page and the effect's page are separate. Insert's page holds only the chain (picking, amounts, bypass, order) and may use all 24 knob gestures. **From it, the effect's own page opens** (the stock page, e.g. cwo's, or a pack effect's own page), and there insert takes nothing but a way back (a short help press), so an effect that uses more than four controls keeps all of them. Reaching the effect's own page for an instance on a tape track is therefore the core of the work. Proposed (not yet agreed): the emulator test of stock effects comes first, and asks three things: can a stock effect be made and run on a tape track's audio; can its own page be opened from insert's page; do its knobs there move the tape's instance and not the sound's effect.
 
+## The stock test, part 1: the sound (2026-12-04, emulator only; branch `stock-spike`)
+
+Faust's `fx train` (github LaP0573/open-field-packs, MIT; read in the scratchpad, `fx train/build_r6c_chain.cpp`) already builds the unit's own effects as wagons. Insert's spike does the same for a tape track's slot:
+
+- Build: the type's constructor into 512 bytes of our own (`CTOR[]`: delay `0x8d5061fc`, grid `0x8d508984`, punch `0x8d50f8f0`, phone `0x8d511ac8`, nitro `0x8d50822c`, cwo `0x8d50256c`; terminal by the factory's own sequence, vtable `0x840ae684` and five array constructors), then init `(vtable + 0xc)(this, 0)`, on the display thread; a new type is built at the frame after the old one was unpublished, into the other buffer.
+- Run: `(vtable + 8)(this, left, right, words)` on the audio thread, the eight words each a value shifted left by 16 (defaults from `content/op1_factory.json`). Delay and cwo read entry 0 of a pointer table (`0x84ad0700`, `0x84ad06f8`) and nitro three static words (`0x080266e8`): pointed at our own region (512 KB a track, heap 0 via `0x8fcc5a68`) around our call and put back after. Spring and mother take their region base from immediates that fx train's code patches replace: not possible beside fx train without its cooperation; left out.
+- Emulator (noise on the tapes, track 1, amount 100 %): all seven built and ran 4,480 blocks without a fault; each changes the sound its own way (delay first differs 0.25 s after the start, its echo; punch brings the mix down 5.5 dB, cwo up 2 dB). Insert's whole cost a block, average: delay 17,100, terminal 21,700, grid 25,600, nitro 30,400, cwo 31,700, phone 34,000, punch 71,100 (about 5,000 of it insert's own); fx train measured the same types alike.
+- Not yet tried: beside the unit's own instance of the same type playing (a sound's or the master's effect), several tracks at once, the unit, the effect's state on a stop (`fresh`).
+
+Part 2, still open and the hard one: **the effect's own page** for such an instance. fx train gets a stock page only by making a wagon the sound's own effect (stock's slot: its type word, eight words at `0x119036e0 + 0x20 slot`, its on byte, the object at `0x84a03c84`), so stock's page and knobs edit it. A tape track has no such slot.
+
 ## What still needs to be done
 
 1. **Mockup of insert's chain page** (the mockup of 2026-12-04 gave the four knobs to the effect's values: superseded by the design rule above). Agree it with the owner before building.
 2. **Host pack effects** in the slot (two a track, by name in the tape, a cost budget), emulator, then the unit.
-3. **Emulator test: stock effects on a tape track**, after 2.
+3. **Stock effects on a tape track**: part 1 (the sound) works in the emulator; part 2 (the page) next.
 4. Later: the TimeShaper-like effect, only in insert's list; the cheaper filter (shelved, see above).
 5. Version 6: done, passed on the unit. The mark's place and size were agreed with the owner from a mockup first: show a mockup before changing what the unit's screen shows.
 6. Version 5's unit test: done, passed (see the table). Two of its logs are named `log_1970-01-01_*` (no clock at boot) and were read before the test was described: when looking for a test, read those and logs already in `seen.json` too.
