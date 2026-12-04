@@ -118,6 +118,7 @@ op1f_insert_fxtype_synth_entry:
     CC = R0 == 0;
     IF CC JUMP .Lts_go;
     P1 = R0;
+    R7 = -1 (X);                /* the slot the LFO's record is compared with: no slot, so a sound's LFO never draws on the track's page; R7 is set again before its next use */
 .Lts_go:
     R0 = [SP++];
     ASTAT = [SP++];
@@ -137,6 +138,7 @@ op1f_insert_fxtype_drum_entry:
     CC = R0 == 0;
     IF CC JUMP .Ltd_go;
     P1 = R0;
+    R7 = -1 (X);                /* the slot the LFO's record is compared with: no slot, so a sound's LFO never draws on the track's page; R7 is set again before its next use */
 .Ltd_go:
     R0 = [SP++];
     ASTAT = [SP++];
