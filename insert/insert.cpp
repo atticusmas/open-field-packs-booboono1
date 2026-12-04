@@ -3,8 +3,8 @@
 // The owner, in tape mode: a short press of the help key opens the chain page of the selected track, and closes it. Held,
 // the help key shows the firmware's overlay as ever. T1 to T4 pick the track as ever, on every page of insert.
 // The chain page (the 24 knob gestures; blue is slot A, ochre slot B, red the chain):
-//   blue / ochre   turn: the slot's amount (shift: fine); click: bypass on and off; press, turn, let go: the list, the
-//                  effect under the cursor goes in the slot; shift + click: the slot's own page
+//   blue / ochre   turn: the slot's amount (shift: fine); click: the slot's own page; shift + click: bypass on and off;
+//                  press, turn, let go: the list, the effect under the cursor goes in the slot
 //   grey           click: swap A and B
 //   red            turn: the chain's amount (shift: fine); click: the chain on and off; shift + click: amounts back
 // A slot's own page: the unit's own page for one of its effects (its knobs are the effect's, as on a sound), or for
@@ -668,6 +668,7 @@ static void tape_keep(u32 ms) {
     if (answer == OP1F_NOT_NOW) return;
     dirty = 0;
     if (answer != 0) op1f_log(2, LOG_FILE, 3, "insert: the chains could not be kept with the tape (answer %d)", answer);
+    else op1f_log(3, LOG_FILE, 4, "insert: the chains handed to the base for the tape (%d bytes)", (int)(p - text));
 }
 
 static void changed(u32 ms) { dirty = 1; dirty_ms = ms; }
@@ -758,7 +759,7 @@ static void paint_chain(void* canvas, int track) {
     words(canvas, COLUMN[1], 178, "B AMOUNT", OCHRE, 1);
     words(canvas, COLUMN[2], 178, "CLICK: SWAP", GREY, 1);
     words(canvas, COLUMN[3], 178, "CHAIN AMOUNT", RED, 1);
-    words(canvas, 240, 198, "PRESS AND TURN: PICK      SHIFT + CLICK: ITS PAGE", DARK, 1);
+    words(canvas, 240, 198, "CLICK: ITS PAGE    SHIFT + CLICK: BYPASS    PRESS AND TURN: PICK", DARK, 1);
 }
 
 // The list over the page while blue or ochre is held and turned: eight names around the cursor.
@@ -899,8 +900,12 @@ static void knob_event(const KnobEvent* e, int track, u32 ms) {
         if (view == VIEW_OWN) return;
         if (k == BLUE_K || k == OCHRE_K) {
             Want* w = &want[base + k];
-            if (shifted) { open_place(base + k); return; }
-            if (w->type) { w->bypass = !w->bypass; changed(ms); }
+            if (!shifted) { open_place(base + k); return; }      // the owner, 2026-12-04: a click opens, shift + click bypasses
+            if (w->type) {
+                w->bypass = !w->bypass;
+                changed(ms);
+                op1f_log(3, LOG_FILE, 12, "insert: track %d slot %c %s", track + 1, 'A' + k, w->bypass ? "bypassed" : "back in");
+            }
         } else if (k == GREY_K) {
             if (shifted) return;
             int ta = want[base].type, aa = want[base].a, ba = want[base].b, ma = want[base].amount, ya = want[base].bypass;
@@ -924,6 +929,7 @@ static void knob_event(const KnobEvent* e, int track, u32 ms) {
             } else {
                 chain[track].on = !chain[track].on;
             }
+            op1f_log(3, LOG_FILE, 13, "insert: track %d chain %s, amounts %d/%d, chain %d", track + 1, chain[track].on ? "on" : "off", want[base].amount, want[base + 1].amount, chain[track].amount);
             changed(ms);
         }
     }
