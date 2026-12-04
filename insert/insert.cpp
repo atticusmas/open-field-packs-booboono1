@@ -155,7 +155,20 @@ struct Stock {
     u32 nitro[3];
     u32 words[WORDS];                                   // the eight words its process reads
     u32 meter[METER_WORDS];                             // its own copy of the effects' meter table, swapped in around its process
+    void* pending;                                      // built, not yet published: its first blocks run on silence first (warm)
+    int warm_left;
 };
+// Grid, spring and mother do about twice their work in their first 16 blocks of process after they are built (grid and
+// mother 16 blocks, spring fewer; measured 2026-12-04 with the emulator's unit timing: grid and mother about 75,000
+// cycles a block, then 36,000 and 34,000), and only then: a replay after a stop does not. Several such instances built
+// together and first heard together made the unit's audio block late as play started. So they run their first
+// WARM_BLOCKS blocks on silence on the display thread, one a frame with interrupts masked (their fixed state is shared
+// with the sound's own instances), while the tape stands; while it plays they are published at once (one at a time is
+// within budget). The others showed no such start.
+enum { WARM_BLOCKS = 18 };
+static inline int needs_warm(int type) { return type == 1 || type == 4 || type == 5; }
+static volatile u32 blocks;                             // tape blocks since the start (the audio thread counts them)
+static void stock_warm(Stock* k);
 static Stock stock[PLACES];
 static volatile u32 stock_calls, stock_builds;
 static int stock_regions;
@@ -204,10 +217,26 @@ static void stock_frame() {
         op1f_log(3, LOG_FILE, 20, "insert stock: regions %s at %p; spring's region word %p, mother's %p (%s); fazer shown %d", stock_regions > 0 ? "made" : "REFUSED", pool,
                  spring_word, mother_word, &op1f_spring_base ? "fx train's names" : "found through fx train's patch", (int)FAZER_SHOWN);
     }
+    static u32 blocks_seen;
+    u32 b_now = blocks;
+    int moving = b_now != blocks_seen;                  // the tape moved since the last frame
+    blocks_seen = b_now;
     for (int p = 0; p < PLACES; ++p) {
         Stock* k = &stock[p];
         int wanted = stock_of(want[p].type);
+        if (k->type == wanted && k->pending) {          // warm a block, or publish
+            if (!moving && k->warm_left > 0) { stock_warm(k); --k->warm_left; }
+            if (moving || k->warm_left <= 0) {
+                void* b = k->pending;
+                k->pending = 0;
+                asm volatile("" ::: "memory");
+                k->obj = b;
+                op1f_log(3, LOG_FILE, 23, "insert stock: track %d slot %c type %d published (%d warm blocks left)", (p >> 1) + 1, 'A' + (p & 1), wanted, k->warm_left);
+            }
+            continue;
+        }
         if (k->type == wanted) continue;
+        k->pending = 0;
         if (k->obj) { k->obj = 0; k->type = -2; continue; }
         if (wanted < 0) { k->type = -1; continue; }
         int kind = wanted == 0 ? KIND_DELAY : wanted == 7 ? KIND_CWO : wanted == 6 ? KIND_NITRO : wanted == STOCK_SPRING ? KIND_SPRING : wanted == STOCK_MOTHER ? KIND_MOTHER : KIND_NONE;
@@ -226,18 +255,15 @@ static void stock_frame() {
         k->which = which;
         k->type = wanted;
         k->kind = kind;
-        asm volatile("" ::: "memory");
-        k->obj = b;
         ++stock_builds;
+        if (needs_warm(wanted)) { k->pending = b; k->warm_left = WARM_BLOCKS; }
+        else { asm volatile("" ::: "memory"); k->obj = b; }
         op1f_log(3, LOG_FILE, 21, "insert stock: track %d slot %c built type %d (kind %d) at %p", (p >> 1) + 1, 'A' + (p & 1), wanted, kind, b);
     }
 }
 
-// The audio thread: the instance's process on the two buffers in place, its fixed state pointed at its region.
-static void stock_run(int p, int type, i32* left, i32* right) {
-    Stock* k = &stock[p];
-    void* obj = k->obj;
-    if (!obj || k->type != type) return;                // not built yet: the buffers stay as they came
+// The instance's process on the two buffers in place, its fixed state pointed at its region.
+static void stock_call(Stock* k, void* obj, i32* left, i32* right) {
     StockProcessFn process = (StockProcessFn)(*(u32**)obj)[2];
     u32 theirs[METER_WORDS];                            // the sound's meters out, the place's in, and back after
     for (int i = 0; i < METER_WORDS; ++i) { theirs[i] = METER_TABLE[i]; METER_TABLE[i] = k->meter[i]; }
@@ -256,7 +282,25 @@ static void stock_run(int p, int type, i32* left, i32* right) {
     default: process(obj, left, right, k->words); break;
     }
     for (int i = 0; i < METER_WORDS; ++i) { k->meter[i] = METER_TABLE[i]; METER_TABLE[i] = theirs[i]; }
+}
+
+// The audio thread: a published instance.
+static void stock_run(int p, int type, i32* left, i32* right) {
+    Stock* k = &stock[p];
+    void* obj = k->obj;
+    if (!obj || k->type != type) return;                // not built yet: the buffers stay as they came
+    stock_call(k, obj, left, right);
     ++stock_calls;
+}
+
+// The display thread: one warm block of a pending instance, on silence, with interrupts masked.
+static i32 warm_room[2][SAMPLES];
+static void stock_warm(Stock* k) {
+    for (int i = 0; i < SAMPLES; ++i) warm_room[0][i] = warm_room[1][i] = 0;
+    u32 mask;
+    asm volatile("cli %0;" : "=d"(mask) : : "memory");
+    stock_call(k, k->pending, warm_room[0], warm_room[1]);
+    asm volatile("sti %0;" : : "d"(mask) : "memory");
 }
 
 // ---------------------------------------------------------------- the audio thread
@@ -265,7 +309,7 @@ struct Slot { int type; i32 amount; i32 state[2][FX_STATE]; };      // what play
 static Slot slot[PLACES];
 static i32 chain_now[TRACKS];                           // a chain's amount as it plays (0 to FULL)
 static i32 room[TRACKS][SLOTS][2][SAMPLES];             // a track's two slots' outputs, left and right
-static volatile u32 blocks, most, total, timed, exact, trips, worst_gap, clear;
+static volatile u32 most, total, timed, exact, trips, worst_gap, clear;
 static volatile int tripped;                            // the valve is closed: the audio thread sets it, the frame function clears it
 static u32 last_start;
 static i32 late;
