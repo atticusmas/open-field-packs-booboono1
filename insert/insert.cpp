@@ -279,6 +279,9 @@ static volatile int fxpage_screen;                      // the screen to answer,
 static volatile int fxpage_track = -1;
 extern "C" volatile u32 op1f_insert_fxread_synth OP1F_NAMED("op1f_insert_fxread_synth");
 extern "C" volatile u32 op1f_insert_fxread_drum OP1F_NAMED("op1f_insert_fxread_drum");
+extern "C" volatile u32 op1f_insert_fxtype_synth OP1F_NAMED("op1f_insert_fxtype_synth");
+extern "C" volatile u32 op1f_insert_fxtype_drum OP1F_NAMED("op1f_insert_fxtype_drum");
+static volatile u32 fxpage_type;                        // the track's type, for the page's read of a slot's type
 static volatile int fx_turn[2][4];                      // turns taken over the stock page: [0] plain, [1] with shift; 1024 a step
 typedef u32 (*KnobMoveFn)(u32 delta, u32 row, u32* word);   // 0x8d511d24: moves a word by the knob row of its effect
 #define STOCK_KNOB_MOVE ((KnobMoveFn)0x8d511d24u)
@@ -660,6 +663,9 @@ extern "C" void insert_frame(const Op1fFrame* now) {
                 fxpage_hook();
                 op1f_insert_fxread_synth = (u32)stock[t].words - 0x119036e0u;
                 op1f_insert_fxread_drum = (u32)stock[t].words - 0x119039e0u;
+                fxpage_type = (u32)st;
+                op1f_insert_fxtype_synth = ((u32)&fxpage_type - 0x11904794u) >> 2;
+                op1f_insert_fxtype_drum = ((u32)&fxpage_type - 0x119047b4u) >> 2;
                 u32 scr = ((ScreenOfFn)0x8fc273f0u)((u32)st);
                 op1f_page_close(&op1f_card_insert);
                 fxpage_track = t;
@@ -673,6 +679,8 @@ extern "C" void insert_frame(const Op1fFrame* now) {
             seen_ends = ends;
             op1f_insert_fxread_synth = 0;
             op1f_insert_fxread_drum = 0;
+            op1f_insert_fxtype_synth = 0;
+            op1f_insert_fxtype_drum = 0;
             fxpage_screen = 0;
             fxpage_track = -1;
             fxpage_request();

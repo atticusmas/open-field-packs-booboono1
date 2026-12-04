@@ -1,7 +1,7 @@
 {
   "about": "An insert effect slot on each of the tape tracks 1 to 4, with a low-pass. In tape mode a short press of the help key opens its page.",
   "name": "insert",
-  "version": 6,
+  "version": 7,
   "interface": 1,
   "build": "build_track_insert",
   "sources": [

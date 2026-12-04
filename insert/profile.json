@@ -32,6 +32,20 @@
    "sum": "0x4672a8fc",
    "group": "insert",
    "name": "An effect page's update, drum: the load of the slots' block (P2 = 0x119039e0), before the slot's offset in P1 is added."
+  },
+  {
+   "address": "0x8d515d86",
+   "length": 8,
+   "sum": "0xbe65dd10",
+   "group": "insert",
+   "name": "An effect page's update, synth: the load of the slots' effect types (P0 = 0x11904794), before the slot's offset in P1 is added."
+  },
+  {
+   "address": "0x8d515a76",
+   "length": 8,
+   "sum": "0x1e57722e",
+   "group": "insert",
+   "name": "An effect page's update, drum: the load of the slots' effect types (P0 = 0x119047b4), before the slot's offset in P1 is added."
   }
  ],
  "image": [],
@@ -64,6 +78,22 @@
      "room": "op1f_insert_room_drum",
      "copies": 8,
      "does": "The same for the drum's block."
+    },
+    {
+     "address": "0x8d515d86",
+     "form": "jump",
+     "target": "op1f_insert_fxtype_synth_entry",
+     "room": "op1f_insert_room_tsynth",
+     "copies": 8,
+     "does": "While insert shows a tape track's stock page, P1 is set so that the page reads the track's type; then the load as it was."
+    },
+    {
+     "address": "0x8d515a76",
+     "form": "jump",
+     "target": "op1f_insert_fxtype_drum_entry",
+     "room": "op1f_insert_room_tdrum",
+     "copies": 8,
+     "does": "The same for the drum's types."
     }
    ]
   }

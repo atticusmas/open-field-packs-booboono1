@@ -99,3 +99,63 @@ op1f_insert_fxread_synth:
 op1f_insert_fxread_drum:
     .space 4
 .size op1f_insert_fxread_drum, .-op1f_insert_fxread_drum
+
+/* Spike: the page's update also reads the slot's effect type (P0 = 0x11904794 / 0x119047b4, then P1 = P0 + (P1 << 2),
+ * P1 the slot), for the LFO's overlay and as an index after it. While insert shows a track's stock page,
+ * op1f_insert_fxtype_synth/_drum hold (the address of a word with the track's type, less the block) >> 2, and P1 is
+ * set to it. P0 is dead here (the displaced load writes it) and carries the jump.
+ */
+.text
+.align 2
+.global op1f_insert_fxtype_synth_entry
+.type op1f_insert_fxtype_synth_entry, STT_FUNC
+op1f_insert_fxtype_synth_entry:
+    [--SP] = ASTAT;
+    [--SP] = R0;
+    P0.H = op1f_insert_fxtype_synth;
+    P0.L = op1f_insert_fxtype_synth;
+    R0 = [P0];
+    CC = R0 == 0;
+    IF CC JUMP .Lts_go;
+    P1 = R0;
+.Lts_go:
+    R0 = [SP++];
+    ASTAT = [SP++];
+    P0.H = op1f_insert_room_tsynth;
+    P0.L = op1f_insert_room_tsynth;
+    JUMP (P0);
+.size op1f_insert_fxtype_synth_entry, .-op1f_insert_fxtype_synth_entry
+
+.global op1f_insert_fxtype_drum_entry
+.type op1f_insert_fxtype_drum_entry, STT_FUNC
+op1f_insert_fxtype_drum_entry:
+    [--SP] = ASTAT;
+    [--SP] = R0;
+    P0.H = op1f_insert_fxtype_drum;
+    P0.L = op1f_insert_fxtype_drum;
+    R0 = [P0];
+    CC = R0 == 0;
+    IF CC JUMP .Ltd_go;
+    P1 = R0;
+.Ltd_go:
+    R0 = [SP++];
+    ASTAT = [SP++];
+    P0.H = op1f_insert_room_tdrum;
+    P0.L = op1f_insert_room_tdrum;
+    JUMP (P0);
+.size op1f_insert_fxtype_drum_entry, .-op1f_insert_fxtype_drum_entry
+
+.section .bss
+.balign 4
+.global op1f_insert_room_tsynth
+op1f_insert_room_tsynth:
+    .space 16
+.global op1f_insert_room_tdrum
+op1f_insert_room_tdrum:
+    .space 16
+.global op1f_insert_fxtype_synth
+op1f_insert_fxtype_synth:
+    .space 4
+.global op1f_insert_fxtype_drum
+op1f_insert_fxtype_drum:
+    .space 4
