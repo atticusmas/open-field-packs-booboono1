@@ -41,6 +41,9 @@ static const Effect EFFECTS[] = {
     { "NITRO", "A", "B", 64, 1, 64, 0, 0, 0, 6 },
     { "CWO", "A", "B", 64, 10, 64, 16, 0, 0, 7 },
     { "TERMINAL", "A", "B", 64, 36, 64, 26, 0, 0, 9 },                                   // starts at 100 %
+    { "SPRING", "A", "B", 64, 16, 64, 16, 0, 0, 4 },                                     // only with fx train (its region words)
+    { "MOTHER", "A", "B", 64, 16, 64, 16, 0, 0, 5 },                                     // only with fx train (its region words)
+    { "FAZER", "A", "B", 64, 16, 64, 16, 0, 0, 10 },                                     // only while the unit shows fazer (unlocked)
 };
 enum { EFFECT_COUNT = sizeof EFFECTS / sizeof EFFECTS[0] };
 
@@ -161,13 +164,48 @@ typedef void (*StockInitFn)(void* self, int index);
 typedef void (*StockProcessFn)(void* self, i32* left, i32* right, void* words);
 typedef void (*StockArrayCtorFn)(void* storage, int count, int size, void* ctor, void* dtor);
 typedef void* (*StockMallocFn)(int heap, u32 bytes);
-static const u32 STOCK_CTOR[11] = { 0x8d5061fcu, 0x8d508984u, 0x8d50f8f0u, 0x8d511ac8u, 0, 0, 0x8d50822cu, 0x8d50256cu, 0, 0, 0 };
+static const u32 STOCK_CTOR[11] = { 0x8d5061fcu, 0x8d508984u, 0x8d50f8f0u, 0x8d511ac8u, 0x8d517c84u, 0x11a071bau, 0x8d50822cu, 0x8d50256cu, 0, 0, 0x8d510616u };   // fx train's CTOR
 static const short STOCK_DEFAULT[11][8] = {
     { 8000, 8000, 8000, 8000, 0, 0, 0, 0 }, { 8000, 8000, 18000, 18000, 8000, 8000, 8000, 8000 }, { 6000, 15000, 20000, 28000, 8000, 8000, 8000, 8000 },
     { 8000, 8000, 8000, 16000, 8000, 8000, 8000, 8000 }, { 8000, 15000, 2000, 20000, 8000, 8000, 8000, 8000 }, { 17000, 0, 17000, 17000, 0, 0, 0, 0 },
     { 500, 0, 10500, 16000, 0, 0, 0, 0 }, { 5000, 8192, 16384, 32767, 0, 0, 0, 0 }, { 16384, 16384, 16384, 11253, 0, 0, 0, 0 },
     { 18203, 13235, 8091, 32767, 0, 0, 0, 0 }, { 7802, 20560, 9322, 21695, 0, 0, 0, 0 } };
-enum { STOCK_TERMINAL = 9, STOCK_OBJ_WORDS = 128, STOCK_REGION = 512 * 1024, KIND_NONE = 0, KIND_DELAY = 1, KIND_CWO = 2, KIND_NITRO = 3 };
+enum { STOCK_TERMINAL = 9, STOCK_SPRING = 4, STOCK_MOTHER = 5, STOCK_FAZER = 10, STOCK_OBJ_WORDS = 128, STOCK_REGION = 512 * 1024,
+       KIND_NONE = 0, KIND_DELAY = 1, KIND_CWO = 2, KIND_NITRO = 3, KIND_SPRING = 4, KIND_MOTHER = 5, SPRING_BYTES = 58272 };
+// Spring and mother compute their state's address from an immediate in their process (spring 0x84ab3fb0 + 58,272 x
+// index, mother 0x8402960c + 0x42318 x index), so an instance cannot be handed another region through its object.
+// fx train replaces the three loads with stubs that read its words op1f_spring_base / op1f_mother_base, and points
+// them at a wagon's region around its call (Faust's fx train, build_h_regions.s, MIT). Insert asks for the two words
+// weakly and does the same around its own call; without fx train they are 0 and spring and mother are not built.
+extern "C" volatile u32 __attribute__((weak)) op1f_spring_base asm("op1f_spring_base");
+extern "C" volatile u32 __attribute__((weak)) op1f_mother_base asm("op1f_mother_base");
+typedef void (*StockRegionCtorFn)(void* region);
+#define MOTHER_REGION_CTOR ((StockRegionCtorFn)0x8d507338u)   // a mother region as the boot makes stock's (fx train's)
+#define FAZER_SHOWN (*(volatile u8*)0x8401f0f4u)               // not 0 while the unit shows fazer (unlocked; fx train reads it)
+
+// Spike only, until fx train exports the two words: find them through fx train's own patch. At 0x8d517dfe its
+// absolute call (0xde00, target high, target low) goes to its stub op1f_spring_base_p4 (P4.H = hi; P4.L = lo;
+// P4 = [P4]; RTS), and two stubs on (+0x1c) is op1f_mother_base_p4 in the same shape (the mother's site is L1 code,
+// not readable as data). Any word that does not match: nothing found, spring and mother stay off. Read only.
+static volatile u32* spring_word;
+static volatile u32* mother_word;
+static volatile u32* stub_word(u32 stub) {
+    const volatile unsigned short* h = (const volatile unsigned short*)stub;
+    if (h[0] != 0xe14cu || h[2] != 0xe10cu || h[4] != 0x9164u || h[5] != 0x0010u) return 0;
+    return (volatile u32*)(((u32)h[1] << 16) | h[3]);
+}
+static void find_region_words() {
+    if (&op1f_spring_base && &op1f_mother_base) { spring_word = &op1f_spring_base; mother_word = &op1f_mother_base; return; }
+    const volatile unsigned short* site = (const volatile unsigned short*)0x8d517dfeu;
+    if (site[0] != 0xde00u) return;
+    u32 stub = ((u32)site[1] << 16) | site[2];
+    if (stub < 0x85000000u || stub >= 0x86000000u) return;         // in the packs' pool
+    volatile u32* s = stub_word(stub);
+    volatile u32* m = stub_word(stub + 0x1cu);
+    if (!s || !m) return;
+    spring_word = s;
+    mother_word = m;
+}
 #define STOCK_DELAY_TABLE ((volatile u32*)0x84ad0700u)
 #define STOCK_CWO_TABLE ((volatile u32*)0x84ad06f8u)
 #define STOCK_NITRO_STATIC ((volatile u32*)0x080266e8u)
@@ -216,20 +254,27 @@ static void stock_frame() {
             for (int t = 0; t < TRACKS; ++t) stock[t].region = (u8*)(base + (u32)STOCK_REGION * t);
             stock_regions = 1;
         }
-        op1f_log(3, LOG_FILE, 20, "insert stock: regions %s at %p", stock_regions > 0 ? "made" : "REFUSED", pool);
+        op1f_log(3, LOG_FILE, 20, "insert stock: regions %s at %p; fx train's region words %p %p, fazer shown %d", stock_regions > 0 ? "made" : "REFUSED", pool, &op1f_spring_base, &op1f_mother_base, (int)FAZER_SHOWN);
         for (int t = 0; t < TRACKS; ++t) stock[t].type = -1;
+        find_region_words();
+        op1f_log(3, LOG_FILE, 22, "insert stock: spring's region word %p, mother's %p (%s)", spring_word, mother_word, &op1f_spring_base ? "fx train's names" : "found through fx train's patch");
     }
     for (int t = 0; t < TRACKS; ++t) {
         Stock* k = &stock[t];
         int ty = want[t].type;
         int wanted = ty > 0 && ty < (int)EFFECT_COUNT ? EFFECTS[ty].stock : -1;
         if (wanted == 9 || (wanted >= 0 && STOCK_CTOR[wanted])) {} else wanted = -1;
+        if (wanted == STOCK_SPRING && !spring_word) wanted = -1;            // no fx train: no region word to point
+        if (wanted == STOCK_MOTHER && !mother_word) wanted = -1;
+        if (wanted == STOCK_FAZER && !FAZER_SHOWN) wanted = -1;
         if (k->type == wanted) continue;
         if (k->obj) { k->obj = 0; k->type = -2; continue; }
         if (wanted < 0) { k->type = -1; continue; }
-        int kind = wanted == 0 ? KIND_DELAY : wanted == 7 ? KIND_CWO : wanted == 6 ? KIND_NITRO : KIND_NONE;
+        int kind = wanted == 0 ? KIND_DELAY : wanted == 7 ? KIND_CWO : wanted == 6 ? KIND_NITRO : wanted == STOCK_SPRING ? KIND_SPRING : wanted == STOCK_MOTHER ? KIND_MOTHER : KIND_NONE;
         if (kind != KIND_NONE && stock_regions <= 0) { k->type = -1; continue; }
         if (kind == KIND_DELAY || kind == KIND_CWO) { u32* r = (u32*)k->region; for (u32 i = 0; i < 262144u / 4; ++i) r[i] = 0; }
+        if (kind == KIND_SPRING) { u32* r = (u32*)k->region; for (u32 i = 0; i < (u32)SPRING_BYTES / 4; ++i) r[i] = 0; }
+        if (kind == KIND_MOTHER) MOTHER_REGION_CTOR(k->region);
         k->nitro[0] = k->nitro[1] = k->nitro[2] = 0;
         u32 which = k->which ^ 1u;
         u32* b = k->buf[which];
@@ -266,6 +311,8 @@ static void stock_run(int t, int type, i32* left, i32* right, int a, int b) {
         for (int i = 0; i < 3; ++i) { k->nitro[i] = STOCK_NITRO_STATIC[i]; STOCK_NITRO_STATIC[i] = saved[i]; }
         break;
     }
+    case KIND_SPRING: { u32 saved = *spring_word; *spring_word = (u32)k->region; process(obj, left, right, k->words); *spring_word = saved; break; }
+    case KIND_MOTHER: { u32 saved = *mother_word; *mother_word = (u32)k->region; process(obj, left, right, k->words); *mother_word = saved; break; }
     default: process(obj, left, right, k->words); break;
     }
     for (int i = 0; i < METER_WORDS; ++i) { k->meter[i] = METER_TABLE[i]; METER_TABLE[i] = theirs[i]; }
