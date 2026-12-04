@@ -108,11 +108,13 @@ Spike 7 (2026-12-04, emulator, branch `stock-spike`, recipe version 7): **all se
 - With fx train and wagons installed (the unit's set): the page, the turns, back to insert's page, the synth's T3 still fx train's train, the tape screen. Hazard checks: none in insert. Five patches in all (the tape mixer's entry and four in the page's update), none near fx train's.
 - Not yet: the page's animation and meters (the delay's reels, INPUT, MIX) come from the sound's effect object, not the track's; T1 to T4 while the page shows keep the first track's page; spring and mother; the unit.
 
+Spike 7 on the unit (2026-12-04, about 10:24 to 10:30; then version 6 put back): the stock pages of phone, cwo and grid opened from tracks 3 and 4 in tape mode, 618 knob moves went to the tracks' words, help went back every time, the page closed on a change of mode; cwo on two tracks at once and cwo with grid. Cost: tracks 3 and 4 together up to 88,000 cycles a block; one late block (`on_handle_buffer took 1456 us`), the valve stayed open. The owner found the ochre knob doing nothing on a synth sound's effect page, but also after a start with help held (open-field absent: stock firmware), so not insert's; the emulator showed version 6 and 7 writing the same words for ochre on nitro, mother and delay, and mother's page drawing no change for its ochre in both.
+
 ## What still needs to be done
 
 1. **Mockup of insert's chain page** (the mockup of 2026-12-04 gave the four knobs to the effect's values: superseded by the design rule above). Agree it with the owner before building.
 2. **Host pack effects** in the slot (two a track, by name in the tape, a cost budget), emulator, then the unit.
-3. **Stock effects on a tape track**: the sound and all seven types' pages work in the emulator (spike 7, beside fx train); next: spike 7 on the unit, then the page's animation from the track's instance.
+3. **Stock effects on a tape track**: the sound and all seven types' pages work in the emulator (spike 7, beside fx train); spike 7 worked on the unit (phone, cwo, grid); version 6 is back on it; next: the page's animation from the track's instance, then the real design (two slots, the list, insert's chain page).
 4. Later: the TimeShaper-like effect, only in insert's list; the cheaper filter (shelved, see above).
 5. Version 6: done, passed on the unit. The mark's place and size were agreed with the owner from a mockup first: show a mockup before changing what the unit's screen shows.
 6. Version 5's unit test: done, passed (see the table). Two of its logs are named `log_1970-01-01_*` (no clock at boot) and were read before the test was described: when looking for a test, read those and logs already in `seen.json` too.
