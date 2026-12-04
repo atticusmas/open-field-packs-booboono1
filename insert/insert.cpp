@@ -30,9 +30,17 @@
 
 // The effects, in the red knob's order: 0 is off. A tape keeps an effect by its number here: add new ones at the end.
 static const Effect EFFECTS[] = {
-    { "OFF", 0, 0, 0, 0, 0, 0, 0, 0 },
-    { "LOW-PASS", "CUTOFF", "RES", LP_CUT - 1, LP_CUT - 1, LP_RES - 1, 0, lowpass_hz, lowpass_run },   // starts open: nothing heard until it is turned
-    { "LEVEL", "LEVEL", 0, 64, 64, 0, 0, level_percent, level_run },                                   // starts at 100 %
+    { "OFF", 0, 0, 0, 0, 0, 0, 0, 0, -1 },
+    { "LOW-PASS", "CUTOFF", "RES", LP_CUT - 1, LP_CUT - 1, LP_RES - 1, 0, lowpass_hz, lowpass_run, -1 },   // starts open: nothing heard until it is turned
+    { "LEVEL", "LEVEL", 0, 64, 64, 0, 0, level_percent, level_run, -1 },
+    // spike: the unit's own effects, built and run as fx train builds its wagons (Faust, MIT). Blue and ochre: their first two words.
+    { "DELAY", "A", "B", 64, 16, 64, 16, 0, 0, 0 },
+    { "GRID", "A", "B", 64, 16, 64, 16, 0, 0, 1 },
+    { "PUNCH", "A", "B", 64, 12, 64, 30, 0, 0, 2 },
+    { "PHONE", "A", "B", 64, 16, 64, 16, 0, 0, 3 },
+    { "NITRO", "A", "B", 64, 1, 64, 0, 0, 0, 6 },
+    { "CWO", "A", "B", 64, 10, 64, 16, 0, 0, 7 },
+    { "TERMINAL", "A", "B", 64, 36, 64, 26, 0, 0, 9 },                                   // starts at 100 %
 };
 enum { EFFECT_COUNT = sizeof EFFECTS / sizeof EFFECTS[0] };
 
@@ -140,6 +148,126 @@ static int watch(u32 now) {
 
 static inline int held_to(int v, int most_) { return v < 0 ? 0 : v > most_ ? most_ : v; }
 
+// ---------------------------------------------------------------- spike: the unit's own effects on a slot
+//
+// As fx train builds its wagons (Faust's `fx train`, build_r6c_chain.cpp, MIT): the type's constructor into memory of
+// our own, its init (vtable + 0xc)(this, 0), and on the audio thread its process (vtable + 8)(this, left, right, words),
+// the eight words each a value shifted left by sixteen. Delay and cwo read a pointer table's entry 0 inside process, and
+// nitro keeps three static words: around our call they are pointed at a region of our own and put back after, so the
+// unit's own instances never see ours. Spring and mother need fx train's code patches: not here.
+typedef unsigned char u8;
+typedef void (*StockCtorFn)(void* storage);
+typedef void (*StockInitFn)(void* self, int index);
+typedef void (*StockProcessFn)(void* self, i32* left, i32* right, void* words);
+typedef void (*StockArrayCtorFn)(void* storage, int count, int size, void* ctor, void* dtor);
+typedef void* (*StockMallocFn)(int heap, u32 bytes);
+static const u32 STOCK_CTOR[11] = { 0x8d5061fcu, 0x8d508984u, 0x8d50f8f0u, 0x8d511ac8u, 0, 0, 0x8d50822cu, 0x8d50256cu, 0, 0, 0 };
+static const short STOCK_DEFAULT[11][8] = {
+    { 8000, 8000, 8000, 8000, 0, 0, 0, 0 }, { 8000, 8000, 18000, 18000, 8000, 8000, 8000, 8000 }, { 6000, 15000, 20000, 28000, 8000, 8000, 8000, 8000 },
+    { 8000, 8000, 8000, 16000, 8000, 8000, 8000, 8000 }, { 8000, 15000, 2000, 20000, 8000, 8000, 8000, 8000 }, { 17000, 0, 17000, 17000, 0, 0, 0, 0 },
+    { 500, 0, 10500, 16000, 0, 0, 0, 0 }, { 5000, 8192, 16384, 32767, 0, 0, 0, 0 }, { 16384, 16384, 16384, 11253, 0, 0, 0, 0 },
+    { 18203, 13235, 8091, 32767, 0, 0, 0, 0 }, { 7802, 20560, 9322, 21695, 0, 0, 0, 0 } };
+enum { STOCK_TERMINAL = 9, STOCK_OBJ_WORDS = 128, STOCK_REGION = 512 * 1024, KIND_NONE = 0, KIND_DELAY = 1, KIND_CWO = 2, KIND_NITRO = 3 };
+#define STOCK_DELAY_TABLE ((volatile u32*)0x84ad0700u)
+#define STOCK_CWO_TABLE ((volatile u32*)0x84ad06f8u)
+#define STOCK_NITRO_STATIC ((volatile u32*)0x080266e8u)
+#define STOCK_MALLOC ((StockMallocFn)0x8fcc5a68u)
+
+struct Stock {
+    void* volatile obj;                                 // the audio thread reads it once a block; 0 while none is built
+    volatile int kind;                                  // written before obj
+    int type;                                           // the type built, -1 none, -2 waiting a frame for the audio thread to leave the old one
+    u32 which;
+    u32 buf[2][STOCK_OBJ_WORDS];
+    u8* region;
+    u32 nitro[3];
+    u32 words[8];                                       // the eight words its process reads (the audio thread writes 0 and 1)
+};
+static Stock stock[TRACKS];
+static volatile u32 stock_calls, stock_builds;
+static int stock_regions;
+
+static void stock_construct(void* storage, int type) {
+    if (type == STOCK_TERMINAL) {                       // the factory's own sequence (fx train's construct)
+        u8* b = (u8*)storage;
+        *(u32*)b = 0x840ae684u;
+        StockArrayCtorFn arr = (StockArrayCtorFn)0x8fcc76bcu;
+        arr(b + 0x0c, 4, 8, (void*)0x8f011052u, 0);
+        arr(b + 0x2c, 4, 8, (void*)0x8f011052u, 0);
+        arr(b + 0x4c, 2, 8, (void*)0x8f011052u, 0);
+        arr(b + 0x64, 2, 16, (void*)0x8f011038u, 0);
+        arr(b + 0x84, 2, 16, (void*)0x8f011038u, 0);
+        return;
+    }
+    ((StockCtorFn)STOCK_CTOR[type])(storage);
+}
+
+// The display thread: the instance a track's slot wants. Another type is built at the frame after the old one was
+// unpublished (a frame is 17 ms, a block 1.45 ms), into the other buffer.
+static void stock_frame() {
+    if (!stock_regions) {
+        stock_regions = -1;
+        u8* pool = (u8*)STOCK_MALLOC(0, (u32)STOCK_REGION * TRACKS + 32);
+        if (pool) {
+            u32 base = ((u32)pool + 31u) & ~31u;
+            for (int t = 0; t < TRACKS; ++t) stock[t].region = (u8*)(base + (u32)STOCK_REGION * t);
+            stock_regions = 1;
+        }
+        op1f_log(3, LOG_FILE, 20, "insert stock: regions %s at %p", stock_regions > 0 ? "made" : "REFUSED", pool);
+        for (int t = 0; t < TRACKS; ++t) stock[t].type = -1;
+    }
+    for (int t = 0; t < TRACKS; ++t) {
+        Stock* k = &stock[t];
+        int ty = want[t].type;
+        int wanted = ty > 0 && ty < (int)EFFECT_COUNT ? EFFECTS[ty].stock : -1;
+        if (wanted == 9 || (wanted >= 0 && STOCK_CTOR[wanted])) {} else wanted = -1;
+        if (k->type == wanted) continue;
+        if (k->obj) { k->obj = 0; k->type = -2; continue; }
+        if (wanted < 0) { k->type = -1; continue; }
+        int kind = wanted == 0 ? KIND_DELAY : wanted == 7 ? KIND_CWO : wanted == 6 ? KIND_NITRO : KIND_NONE;
+        if (kind != KIND_NONE && stock_regions <= 0) { k->type = -1; continue; }
+        if (kind == KIND_DELAY || kind == KIND_CWO) { u32* r = (u32*)k->region; for (u32 i = 0; i < 262144u / 4; ++i) r[i] = 0; }
+        k->nitro[0] = k->nitro[1] = k->nitro[2] = 0;
+        u32 which = k->which ^ 1u;
+        u32* b = k->buf[which];
+        for (int i = 0; i < STOCK_OBJ_WORDS; ++i) b[i] = 0;
+        stock_construct(b, wanted);
+        ((StockInitFn)(*(u32**)b)[3])(b, 0);
+        for (int i = 0; i < 8; ++i) k->words[i] = (u32)(unsigned short)STOCK_DEFAULT[wanted][i] << 16;
+        k->which = which;
+        k->type = wanted;
+        k->kind = kind;
+        asm volatile("" ::: "memory");
+        k->obj = b;
+        ++stock_builds;
+        op1f_log(3, LOG_FILE, 21, "insert stock: track %d built type %d (kind %d) at %p, vtable %08x", t + 1, wanted, kind, b, *(u32*)b);
+    }
+}
+
+// The audio thread: the instance's process on the two buffers, its fixed state pointed at its region for the call.
+static void stock_run(int t, int type, i32* left, i32* right, int a, int b) {
+    Stock* k = &stock[t];
+    void* obj = k->obj;
+    if (!obj || k->type != type) return;                // not built yet: the buffers stay dry
+    int va = a * 512, vb = b * 512;
+    k->words[0] = (u32)(va > 32767 ? 32767 : va) << 16;
+    k->words[1] = (u32)(vb > 32767 ? 32767 : vb) << 16;
+    StockProcessFn process = (StockProcessFn)(*(u32**)obj)[2];
+    switch (k->kind) {
+    case KIND_DELAY: { u32 saved = STOCK_DELAY_TABLE[0]; STOCK_DELAY_TABLE[0] = (u32)k->region; process(obj, left, right, k->words); STOCK_DELAY_TABLE[0] = saved; break; }
+    case KIND_CWO: { u32 saved = STOCK_CWO_TABLE[0]; STOCK_CWO_TABLE[0] = (u32)k->region; process(obj, left, right, k->words); STOCK_CWO_TABLE[0] = saved; break; }
+    case KIND_NITRO: {
+        u32 saved[3];
+        for (int i = 0; i < 3; ++i) { saved[i] = STOCK_NITRO_STATIC[i]; STOCK_NITRO_STATIC[i] = k->nitro[i]; }
+        process(obj, left, right, k->words);
+        for (int i = 0; i < 3; ++i) { k->nitro[i] = STOCK_NITRO_STATIC[i]; STOCK_NITRO_STATIC[i] = saved[i]; }
+        break;
+    }
+    default: process(obj, left, right, k->words); break;
+    }
+    ++stock_calls;
+}
+
 extern "C" void op1f_insert_block() {
     ++blocks;
     u32 start = cycles();
@@ -161,15 +289,20 @@ extern "C" void op1f_insert_block() {
     for (int t = 0; t < TRACKS; ++t) {
         Slot* s = &slot[t];
         const Effect* fx = &EFFECTS[s->type];
-        int on = fx->run != 0 && (s->amount || target[t]);
+        int on = (fx->run != 0 || fx->stock >= 0) && (s->amount || target[t]);
         if (!on && s->type != 0) forget(s);                          // not run: it starts from silence when it is heard again
         int a = on ? held_to(want[t].a, fx->most_a) : 0, b = on ? held_to(want[t].b, fx->most_b) : 0;
+        if (on && fx->stock >= 0) {                         // spike: the unit's own effect works on both sides at once
+            const i32* d = out + t * TRACK_WORDS;
+            for (int i = 0; i < SAMPLES; ++i) { room[t][0][i] = d[i]; room[t][1][i] = d[SAMPLES + i]; }
+            stock_run(t, fx->stock, room[t][0], room[t][1], a, b);
+        }
         for (int side = 0; side < 2; ++side) {
             const i32* d = out + t * TRACK_WORDS + side * SAMPLES;
             dry[side][t] = wet[side][t] = d;
             if (!on) continue;
             i32* w = room[t][side];
-            fx->run(s->state[side], d, w, a, b);
+            if (fx->run) fx->run(s->state[side], d, w, a, b);
             loud |= blend(w, d, s->amount, target[t]);
             wet[side][t] = w;
         }
@@ -468,6 +601,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
         op1f_page_show(&op1f_card_insert, 0, 0);        // the base's blank page, painted each frame
     }
     tape_load();
+    stock_frame();
     int track = SELECTED_TRACK;
     reset(track, now->ms);
     knobs(track, now->ms);

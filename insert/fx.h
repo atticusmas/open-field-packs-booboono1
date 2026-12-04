@@ -36,6 +36,7 @@ struct Effect {
     int most_b, first_b;
     int (*show_a)(int a);                               // the number the page shows for a value; 0: the value itself
     void (*run)(i32* state, const i32* dry, i32* wet, int a, int b);
+    int stock;                                          // spike: the unit's own effect type it runs (0 delay .. 10 fazer), -1 none
 };
 
 #endif
