@@ -15,7 +15,7 @@ A new low-pass starts fully open and a new level at 100 %, so picking an effect 
 
 While any slot is on, the tape screen shows **FX and four boxes** right of the selected track's number: a box a track, lit where its slot is on (red for the selected track), dark where it is off. No mark: insert does nothing to the sound. FX in red with dark boxes: the slots are off because the unit was overloaded; turn a knob of the page.
 
-The slots are kept with the tape. Tracks 1-4 only; tracks 5-8 need a change in `8 tracks`. The effect works on the tape's playback, after the track's level and pan; what is played live through a track is not touched, and the tail of an effect ends when the tape stops. The tracks' own outputs stay dry.
+The slots are kept with the tape. Tracks 1-4 only; tracks 5-8 need a change in `8 tracks`. See "Tracks 5-8" below. The effect works on the tape's playback, after the track's level and pan; what is played live through a track is not touched, and the tail of an effect ends when the tape stops. The tracks' own outputs stay dry.
 
 ## Adding an effect
 
@@ -24,6 +24,10 @@ Write a header like `fx_level.h` with a `run` (what it may do is said in `fx.h`)
 ## How it works
 
 One jump at the entry of the tape mixer, 0x8f01f4e0, which the tape driver calls once a 64-sample block. `8 tracks` patches the driver's call at 0x11a0829a and calls the same function, so both can run. The four tracks' own outputs come from the function at 0x8f01e3ec (track 0; a track is 0x200 bytes: left 64 words, right 64 words); the base it returns depends on a mode word, so call it and keep no address. The sums are the saturated sums of those outputs: `probe/` checks that in the emulator. It is not for a unit.
+
+## Tracks 5-8
+
+Why tracks 5-8 need a change in `8 tracks` (read in Faust's source of 2026-11-30, `build_b_play.cpp`; the unit runs 8 tracks v14, not checked against it): insert works on a track's own dry output, `sum += wet - dry` (or the exact rebuild near full scale), and stock gives that for tracks 1-4 (`0x8f01e3ec(t)`). 8 tracks resamples 5-8 in `op1f_mixer_ext` (its call at `0x11a0829a`) and adds them, after their gains, into a per-sample `sum_left`/`sum_right` and then into the stereo sums, before the stock mixer, where insert's hook sits; it keeps no per-track output ("Tracks 5-8 have no per-track output"). So at insert's hook tracks 5-8 exist only inside the sums, and redoing 8 tracks' resampling in insert would duplicate it and still need its result taken out. Asked of Faust (2026-12-04), smallest first: (1) the four extension tracks' `out_left`/`out_right` (after the strip's gains, before the tape level and the sum) kept in four exported 64-sample stereo buffers in stock's layout, with a block counter or written flag, so insert treats 5-8 as 1-4 from its own hook; or (2) a weak hook per extension track's block before the add (needs his per-sample loop turned per track). Insert's side: SELECTED_TRACK 4-7, slots and keeping for 8 tracks.
 
 ## Build
 
