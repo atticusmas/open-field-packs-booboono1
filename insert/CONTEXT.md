@@ -66,6 +66,11 @@ What open-field offers (read in `~/open-field/module/build_r6e_card.h`, level 8,
 - Insert's own effects stay in `EFFECTS[]` and are not registered with the base, so they show only in insert's list.
 - The tape's `insert_fx` keeps effects by insert's number. Pack effects must be kept by name (their ids change with the packs installed): a new `KEPT_VERSION`, reading version 1 too.
 
+The owner, later the same day:
+
+- **The effect's own page must be reachable from insert's page** (pick cwo, get cwo's page). What the base offers (read, not tried): base 44's `op1f_rack_page` shows a hosted effect's own page only as T3's page of a sound or the master that rides the host's *layer* (an effect of the host with `OP1F_EFFECT_LAYER`, as fx train's `train`). There is no helper to show it over a tape page. So: either insert draws a page of its own for any pack effect from its table (names, ranges, values: works now, not the effect's own picture), or the base needs a new helper (Faust's repo: never push there; a request or a local base would be the owner's call). Stock pages (cwo) belong to the firmware's effect objects: part of the stock test.
+- **Use all 24 knob controls**: per knob turn, shift + turn, press + turn, shift + press + turn, press (click), shift + press. The base hands 61 to 64 as a knob's press and release, and makes a click (54 to 57) only when the knob was let go without a turn, so a turn while a knob is held reaches the pack between its down and up (read, not tried; the emulator's live view does not send a turn while pressed).
+
 ## What still needs to be done
 
 1. **Mockup of the new page**: the list, two slots a track, four knobs for the effect's values, where the amount goes. Agree it with the owner before building.
