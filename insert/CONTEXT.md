@@ -1,6 +1,21 @@
 # insert: where the work stands
 
-Read this first in a new session, then `README.md` (this folder) and the top `README.md`. Written 2026-12-04; the handover for the next session is "What still needs to be done" near the end.
+Read this first in a new session, then `README.md` (this folder) and the top `README.md`. Written 2026-12-04, brought up to date 2026-12-05: start with "Start here" just below; the history follows.
+
+## Start here (2026-12-05, evening)
+
+**State.**
+- **The unit** runs version 11's chain line as last installed (the warm-up build, SHA-256 `ff4f84bd…`, or the packs build `8a4c4458…`; check with `tools/unit_state.mjs`), with 8 tracks 14 and fx train 21. Nothing was installed on 2026-12-05.
+- **`main`** holds the release, version 11 (`1c4d648`, `insert.pack` SHA-256 `86a974d5…`).
+- **Branch `tracks8`** holds version 12: tracks 5 to 8 with 8 tracks 18, and words read from a tape held to their range. Emulator only. `out/insert.pack` 52,020 bytes, SHA-256 `c08ae518…` (rebuild: `git checkout tracks8`, `python3.12 -I build.py --open-field ~/open-field insert`). Details: "Tracks 5 to 8: built" below.
+- **The catalog pull request is open:** https://github.com/LaP0573/open-field/pull/173 (version 11; fork `booboono1/open-field`, branch `catalog-insert`). Faust has not answered it yet.
+- **Faust answered all three requests** (base 57 hosted page, fx train 28's two names, 8 tracks 18's shares): see "Faust's answer".
+
+**Waiting on the owner (asked 2026-12-05, not yet answered):**
+1. **Unit test of version 12.** It needs 8 tracks 18 and fx train 28 on the unit (Faust's built packs are in his repo, LaP0573/open-field-packs `main`, `eb76f11`). The plan: put the three packs on through the door (`tools/unit_put.mjs`, the owner presses T1 for each), then the owner tries: tape + T1-T4 on the chain page and on an effect's page, effects on tracks 5-8 heard, the two-row mark, a tape switch keeping 5-8, and the log line "fx train's names". Ask before installing: it changes the unit's 8 tracks and fx train too.
+2. **Version 11's play-time crash.** Version 11 (the release in the pull request) takes a unit's effect's words from a tape as they stand; a delay word out of range stops the unit as play starts (emulator, shown with version 11). Only a hand-edited or damaged tape holds such words. Proposed: a version 11.1 from `main` with only `load_words` (the fix of version 12), then the pull request's `insert.json` updated to it (commit, SHA-256, bytes; `catalog_check.py --files` again).
+
+**Next, after those:** merge `tracks8` into `main` once the unit test passes; then base 57's `op1f_rack_page_show` for pack effects' own pages (needs `INSERT_PACKS` on and owners on base 57); later the TimeShaper-like effect.
 
 ## The goal (The owner's words, condensed)
 
@@ -20,6 +35,10 @@ An open-field pack for his OP-1 Field (OS 1.7.3): an insert FX slot on tape trac
 | Upstream | `~/open-field` is a checkout of LaP0573/open-field (never push there). Faust's packs: LaP0573/open-field-packs |
 | Emulator | `~/open-field/emulator` (op1emu), the owner's own firmware image `~/open-field/unit/install-folder/open-field-os.ldr`, stock image `~/open-field/emulator/disk/upgrade/firmware/blackfin/bin/os.ldr` (SHA-256 `d134eb1a...`) |
 | ZooQ bug handoff | `~/open-field-projects/zooq-fx-train-tape-switch-bug.md` |
+| Branches | `main` (release, version 11), `tracks8` (version 12), older: `stock-spike`, `chain`, `packs`, `budget`, `lateblock` (merged) |
+| Fork for the catalog | `booboono1/open-field`, branch `catalog-insert` (only `catalog/packs/insert.json`) |
+| Faust's packs, built | LaP0573/open-field-packs `main`: `8 tracks.pack` (18), `fx train.pack` (28) at its top. Contracts: `8 tracks/build_b_play.cpp` before `op1f_mixer_ext`; `fx train/build_r6c_chain.cpp` beside `op1f_spring_base` |
+| Emulator base | the disk's own base is 49 (older than the unit's 54): use open-field `main`'s `builder/base.pack` (it reports 56) |
 
 ## How it works (short)
 
@@ -110,7 +129,7 @@ Spike 7 (2026-12-04, emulator, branch `stock-spike`, recipe version 7): **all se
 
 Spike 7 on the unit (2026-12-04, about 10:24 to 10:30; then version 6 put back): the stock pages of phone, cwo and grid opened from tracks 3 and 4 in tape mode, 618 knob moves went to the tracks' words, help went back every time, the page closed on a change of mode; cwo on two tracks at once and cwo with grid. Cost: tracks 3 and 4 together up to 88,000 cycles a block; one late block (`on_handle_buffer took 1456 us`), the valve stayed open. The owner found the ochre knob doing nothing on synth sound 3's effect pages (every type), also with open-field absent (a start with help held): **the cause was that sound's LFO aimed at its effect** (stock: the page shows the LFO's words, see the overlay found in the page's update). Not insert's. Found with a diagnostic build of version 6 that logged every knob turn and every change of the sounds' eight words (built from main, never committed; version 6 put back after). Lesson: before chasing a knob, look at the sound's LFO (T4); and an LFO aimed at a track's effect type on the current synth sound is the leak noted for spike 7.
 
-## What still needs to be done (handover, 2026-12-04; updated mid-afternoon: A.1 and A.2 done, emulator and unit; the spike (SHA-256 `beef5310…`) stays on the unit; A.3 done (meter table, `21e30ea`, SHA-256 `184f0e76…` on the unit); the spike is finished; next: B's first step, the chain page's mockup)
+## What still needs to be done (history: the handover of 2026-12-04; for today's state see "Start here" at the top; updated mid-afternoon: A.1 and A.2 done, emulator and unit; the spike (SHA-256 `beef5310…`) stays on the unit; A.3 done (meter table, `21e30ea`, SHA-256 `184f0e76…` on the unit); the spike is finished; next: B's first step, the chain page's mockup)
 
 State: the unit runs **version 6** (main, SHA-256 `9eaa0ccc…`). The spike is on branch **`stock-spike`** (recipe version 7, SHA-256 `f1ba5faa…`, built packs in the scratchpad are gone after a reboot: rebuild with `git checkout stock-spike` and `python3.12 -I build.py --open-field ~/open-field --make insert`). Go back to `main` afterwards; never leave the repo on the branch with uncommitted files. The owner said not to check in on each spike step; a unit install still needs him to press T1.
 
@@ -171,7 +190,7 @@ What the owner decided (see "The new direction" and the design rule above):
 
 ### The requests for Faust (`insert/requests-for-faust.md`)
 
-Checked 2026-12-04 against the newest: the base at open-field `main` (base 55, `236ad76`; the local `~/open-field` was 120 commits behind, read through `git show origin/main:`), fx train 27 and 8 tracks 14 at open-field-packs `main` (`0851815`). All three still needed: `op1f_rack_page`'s words unchanged (T3 of a place riding the host's layer only; base 55 adds a note begun at a pitch and sound files), no branch adds a page call elsewhere; fx train 27's exports are still the eight `op1f_chain_*`/`op1f_lfofx_extra*`; 8 tracks 14 still adds tracks 5-8 straight into the sums ("no per-track output"), its four new exports are about tape storage, and its weak hooks for sidechain's duck are a precedent for a weak hook. Not sent yet: the owner sends them.
+**Answered 2026-12-05: all three built (see "Faust's answer").** Checked 2026-12-04 against the newest: the base at open-field `main` (base 55, `236ad76`; the local `~/open-field` was 120 commits behind, read through `git show origin/main:`), fx train 27 and 8 tracks 14 at open-field-packs `main` (`0851815`). Then all three were still needed: `op1f_rack_page`'s words unchanged (T3 of a place riding the host's layer only; base 55 adds a note begun at a pitch and sound files), no branch adds a page call elsewhere; fx train 27's exports are still the eight `op1f_chain_*`/`op1f_lfofx_extra*`; 8 tracks 14 still adds tracks 5-8 straight into the sums ("no per-track output"), its four new exports are about tape storage, and its weak hooks for sidechain's duck are a precedent for a weak hook. Not sent yet: the owner sends them.
 
 ### Release (2026-12-04 evening)
 
