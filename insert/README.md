@@ -1,12 +1,14 @@
 # insert
 
-A chain of two effect slots on each of the OP-1 Field's tape tracks 1 to 4, as an [open-field](https://github.com/LaP0573/open-field) pack for OS 1.7.3. A slot holds one of the unit's own effects, an effect of another pack (through the base's rack), or one of insert's own (low-pass, level). Version 10.
+A chain of two effect slots on each of the OP-1 Field's tape tracks 1 to 4, as an [open-field](https://github.com/LaP0573/open-field) pack for OS 1.7.3. A slot holds one of the unit's own effects or one of insert's own (low-pass, level). Version 11.
+
+The release offers no other packs' effects: `INSERT_PACKS` is 0 in `insert.cpp`, so insert names no helper of the rack and needs level 7. Set it to 1 and the card's level to 8 in `recipe.json` for them (as version 10 had them, tested on the unit).
 
 How to use it, for owners: [manual.md](manual.md). What changed: [changes.json](changes.json).
 
 ## Needs
 
-- open-field with a base of level 8 or later. Tested on base 54 (release 0.36), firmware 1.7.3.
+- open-field with a base of level 7 or later. Tested on base 54 (release 0.36), firmware 1.7.3.
 - For spring and mother: fx train on the unit (see below).
 - Nothing else. 8 tracks, fx train and other packs may be installed beside it.
 
@@ -43,7 +45,7 @@ The difference goes into the sums (`sum += wet - dry`). Near full scale, the sum
 - If anything does not match, or fx train is not there, spring and mother are not offered.
 - It reads only. A request to export the words is in [requests-for-faust.md](requests-for-faust.md).
 
-**Other packs' effects** run through the base's rack (level 8):
+**Other packs' effects** (`INSERT_PACKS` 1, not in the release) run through the base's rack (level 8):
 
 - `op1f_rack_ready` at insert's places 0 to 7 (a slot's place), from the frame function each frame.
 - `op1f_rack_run` with their values (`OP1F_RACK_VALUES`), from the audio hook.

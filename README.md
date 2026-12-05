@@ -5,7 +5,7 @@ Packs for the OP-1 Field, for [open-field](https://github.com/LaP0573/open-field
 | Pack | What it does | Version | State | File |
 | --- | --- | --- | --- | --- |
 | [zooq](zooq/README.md) | A four-band EQ, one band on each knob, with animals | 14 | not stable: on my unit, possible underruns not settled | [`zooq.pack`](zooq.pack) |
-| [insert](insert/README.md) | Two effect slots on each tape track 1-4: the unit's own effects, other packs' effects, a low-pass and a level ([manual](insert/manual.md)) | 10 | tested on my unit | [`insert.pack`](insert.pack) |
+| [insert](insert/README.md) | Two effect slots on each tape track 1-4: the unit's own effects, a low-pass and a level ([manual](insert/manual.md)) | 11 | tested on my unit | [`insert.pack`](insert.pack) |
 
 ## Install
 
