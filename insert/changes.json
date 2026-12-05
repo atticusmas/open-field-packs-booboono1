@@ -9,7 +9,9 @@
         "A pack's effect's own settings beyond its four values (a shift layer, for instance) are kept with the tape, slot by slot, and come back with it.",
         "The synth and drum keys work again while insert's page is open (they were taken as knobs).",
         "The list stays open: press and turn blue or ochre a little to open it, let go, then turn freely (one effect a detent) and click that knob to pick; help or another knob's click closes it with nothing changed.",
-        "The list passes over effects that do not fit the budget (or have no place): every detent lands on one you can pick."
+        "The list passes over effects that do not fit the budget (or have no place): every detent lands on one you can pick.",
+        "The overload valve acts sooner (8 late blocks in the last 64) and fades out only the costliest slot still playing, marked OVERLOAD, then the next only if the unit is still behind; turning a knob brings them back.",
+        "A pick leaves room by what insert has really run of late, when that is more than its effects declare."
       ]
     },
     {

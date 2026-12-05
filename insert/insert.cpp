@@ -31,9 +31,12 @@
 // A track's chain: slot A works on the dry output and is mixed with it by its amount, slot B works on that and is mixed
 // with it by its own amount, and the chain's amount mixes the result with the dry output. Amounts move a step a sample.
 //
-// The valve. Blocks are 581,000 cycles apart; one is late past 590,000. When they come late by more than 32 blocks in
-// all (46 ms), net of the others, the processor is overloaded: the chains glide off and stay off until the owner turns a
-// knob of the page. It gives back what this pack costs and no more.
+// The valve. Blocks are 581,000 cycles apart; one is late past 590,000. The processor is overloaded when 8 of the last
+// 64 blocks came late, or when they came late by more than 32 blocks in all (46 ms), net of the others. Then the most
+// costly slot still playing glides off (OVERLOAD on its card), and if the blocks keep coming late the next one, until
+// the owner turns a knob of the page. It gives back what this pack costs and no more. (Before version 14 only the net
+// lateness counted and every chain went off at once: a mild overload, each block a little late, took 1,200 blocks to
+// close it; seen in a timed soak on the emulator, 2026-12-05.)
 //
 // The unit's own effects are built and run as fx train builds its wagons (Faust's `fx train`, MIT): see "The unit's own
 // effects" below. Their pages are the unit's own, shown in tape mode through five hooks (insert.s). The packs' effects
@@ -70,7 +73,7 @@ static const char KEPT[] = "insert_fx";
 enum { PERIOD_MS = 10000, TRACKS = 8, STOCK_TRACKS = 4, EXT_TRACKS = TRACKS - STOCK_TRACKS, SLOTS = 2, PLACES = TRACKS * SLOTS, WORDS = 8, FULL = 1024, TRACK_WORDS = 128, AMOUNT_MOST = 64 };
 enum { KEPT_VERSION = 3, KEPT_PLACE = 5 + WORDS, KEPT_V1_WORDS = 1 + STOCK_TRACKS * 4, KEPT_V2_WORDS = 1 + STOCK_TRACKS * 2 + STOCK_TRACKS * SLOTS * KEPT_PLACE,
        KEPT_WORDS = 1 + TRACKS * 2 + PLACES * KEPT_PLACE };
-enum { BLOCK_CYCLES = 590000, LATE_MOST = 32 * BLOCK_CYCLES, GAP = 8 * BLOCK_CYCLES, NEAR_CLIP = 1 << 30 };
+enum { BLOCK_CYCLES = 590000, LATE_MOST = 32 * BLOCK_CYCLES, LATE_BLOCKS = 8, SHED_REST = 32, GAP = 8 * BLOCK_CYCLES, NEAR_CLIP = 1 << 30 };
 enum { KEY_HELP = 0, MODE_TAPE = 2, SCREEN_TAPE = 27, TAP_MS = 350, KNOBS = 4, PRESS0 = 61, CLICK0 = 54, SAVE_MS = 400, OPEN_MS = 40, OPEN_MOST_MS = 1000 };
 enum { BLUE_K = 0, OCHRE_K = 1, GREY_K = 2, RED_K = 3, STEP = 1024, LIST_DETENTS = 1, AMOUNT_COARSE = 2 };
 
@@ -327,6 +330,8 @@ enum { BUDGET = 145000, SLOT_COST = 5000 };
 static const int STOCK_COST[11] = { 22000, 53000, 83000, 47000, 40000, 40000, 41000, 45000, 0, 36000, 18000 };
 static volatile int over[PLACES];                       // the frame function: the place is past the budget and passes the sound
 
+static volatile u32 recent_most;                        // insert's cycles a block, the most of late, decaying (for a pick's room)
+
 static int cost_of(int type) {
     if (!type) return 0;
     if (is_pack(type)) {
@@ -345,7 +350,14 @@ static int cost_now(int except) {
     for (int p = 0; p < PLACES; ++p) if (p != except && !over[p] && place_here(p)) sum += cost_of(want[p].type);
     return sum;
 }
-static int fits(int p, int type) { return cost_now(p) + cost_of(type) <= BUDGET; }
+// A pick fits when the other places' cost, as declared or as insert has run of late (whichever is more), and the new
+// effect's stay within the budget: a running chain that costs more than it declares leaves less room.
+static int fits(int p, int type) {
+    int others = cost_now(p);
+    int seen = (int)recent_most - (want[p].type && !over[p] && place_here(p) ? cost_of(want[p].type) : 0);
+    if (seen > others) others = seen;
+    return others + cost_of(type) <= BUDGET;
+}
 
 // Once a frame: which places are past the budget, in place order.
 static void budget_frame() {
@@ -518,7 +530,11 @@ static Slot slot[PLACES];
 static i32 chain_now[TRACKS];                           // a chain's amount as it plays (0 to FULL)
 static i32 room[TRACKS][SLOTS][2][SAMPLES];             // a track's two slots' outputs, left and right
 static volatile u32 most, total, timed, exact, trips, worst_gap, clear;
-static volatile int tripped;                            // the valve is closed: the audio thread sets it, the frame function clears it
+static volatile int tripped;                            // a slot is faded out by the valve (the frame function keeps it)
+static volatile int shed[PLACES];                       // the valve faded this place out: the frame function sets and clears it
+static volatile u32 shed_asked;                         // the audio thread: one more slot should go
+static u32 late_bits[2];
+static int late_count, shed_rest;
 static u32 last_start;
 static i32 late;
 
@@ -597,11 +613,20 @@ static void forget(Slot* s) {
 static int watch(u32 now) {
     u32 gap = now - last_start;
     last_start = now;
-    if (gap > (u32)GAP) { late = 0; return 1; }
+    if (gap > (u32)GAP) { late = 0; late_bits[0] = late_bits[1] = 0; late_count = 0; return 1; }
     if (gap > worst_gap) worst_gap = gap;
     late += (i32)gap - (i32)BLOCK_CYCLES;
     if (late < 0) late = 0;
-    if (late > (i32)LATE_MOST && !tripped) { tripped = 1; ++trips; late = 0; }
+    int is_late = gap > (u32)BLOCK_CYCLES;
+    int gone = (int)(late_bits[1] >> 31);
+    late_bits[1] = late_bits[1] << 1 | late_bits[0] >> 31;
+    late_bits[0] = late_bits[0] << 1 | (u32)is_late;
+    late_count += is_late - gone;
+    if (shed_rest) --shed_rest;                         // a slot is gliding off: let it go before asking again
+    else if (late_count >= (int)LATE_BLOCKS || late > (i32)LATE_MOST) {
+        shed_asked = shed_asked + 1;
+        late = 0; late_bits[0] = late_bits[1] = 0; late_count = 0; shed_rest = SHED_REST;
+    }
     return 0;
 }
 
@@ -613,14 +638,14 @@ extern "C" void op1f_insert_block() {
     int here = tracks_here();
     for (int t = 0; t < TRACKS; ++t) {
         if (t >= here) chain_now[t] = 0;                // no 8 tracks: tracks 5 to 8 are not played
-        chain_target[t] = t < here && chain[t].on && !tripped ? held_to(chain[t].amount, AMOUNT_MOST) << 4 : 0;
+        chain_target[t] = t < here && chain[t].on ? held_to(chain[t].amount, AMOUNT_MOST) << 4 : 0;
         int live = chain_target[t] || chain_now[t];
         for (int s = 0; s < SLOTS; ++s) {
             int p = t * SLOTS + s;
             Slot* sl = &slot[p];
             int type = over[p] || t >= here ? 0 : slot_type(want[p].type);
             if (sl->amount == 0 && sl->type != type) { sl->type = type; forget(sl); }     // swapped only while nothing is heard of it
-            target[p] = live && sl->type == type && type != 0 && !want[p].bypass ? held_to(want[p].amount, AMOUNT_MOST) << 4 : 0;
+            target[p] = live && sl->type == type && type != 0 && !want[p].bypass && !shed[p] ? held_to(want[p].amount, AMOUNT_MOST) << 4 : 0;
             if (live && sl->type != 0 && (sl->amount || target[p])) work = 1;
             if (fresh) forget(sl);
         }
@@ -696,6 +721,8 @@ extern "C" void op1f_insert_block() {
     u32 spent = cycles() - start;
     if (clear) { clear = 0; most = 0; }
     if (spent > most) most = spent;
+    u32 r = recent_most;
+    recent_most = spent > r ? spent : r - (r >> 10);
     total += spent;
     ++timed;
 }
@@ -1041,6 +1068,8 @@ static void tape_load() {
             if (EFFECTS[want[p].type].stock >= 0) load_words(p, w + 5);
         }
     }
+    for (int p = 0; p < PLACES; ++p) shed[p] = 0;      // another tape: the valve opens
+    tripped = 0;
     for (int p = 0; p < PLACES; ++p) placed_key[p] = 0;   // every instance is handed its text again (set_effect cleared them)
     int kg = op1f_value_get(&op1f_card_insert, OP1F_KEEP_TAPE, 0, KEPT_TEXTS, kept_all, sizeof kept_all);
     if (kg > 0) read_kept_texts(kept_all);
@@ -1162,13 +1191,14 @@ static void card(void* canvas, int x, int p, unsigned colour, const char* letter
     int type = slot_type(w->type);
     const Effect* fx = &EFFECTS[is_pack(type) ? 0 : type];
     const char* name = name_of(type);
-    int quiet = !w->type || w->bypass || over[p] || (is_pack(type) && !pack_slot[p]);
+    int quiet = !w->type || w->bypass || over[p] || shed[p] || (is_pack(type) && !pack_slot[p]);
     frame_box(canvas, x, 54, 212, 104, quiet ? DARK : colour);
     op1f_paint_text(canvas, x + 10, 62, letter, colour, 2);
     const char* kind = !w->type ? "" : is_pack(type) ? (pack_ready[p] ? "PACK" : "PACK: NOT READY") : fx->stock >= 0 ? "UNIT" : "INSERT";
     if (w->bypass && w->type) kind = "BYPASS";
     if (is_pack(type) && !pack_slot[p] && !over[p]) kind = "NO PLACE";
     if (over[p] && w->type) kind = "OVER BUDGET";
+    if (shed[p] && w->type) kind = "OVERLOAD";
     op1f_paint_text(canvas, x + 202 - width_of(kind, 1), 64, kind, GREY, 1);
     int scale = width_of(name, 3) <= 192 ? 3 : width_of(name, 2) <= 192 ? 2 : 1;
     op1f_paint_text(canvas, x + 10, 86, name, quiet ? GREY : LIGHT, scale);
@@ -1189,7 +1219,7 @@ static void paint_chain(void* canvas, int track) {
     if (c->on) put_number(n, (u32)((c->amount * 100) >> 6));
     else { n[0] = 'O'; n[1] = 'F'; n[2] = 'F'; n[3] = 0; }
     op1f_paint_text(canvas, 468 - width_of(n, 3), 22, n, c->on ? LIGHT : GREY, 3);
-    if (tripped) words(canvas, 300, 22, "OVERLOAD: TURN A KNOB", RED, 1);
+    if (tripped) words(canvas, 300, 22, "OVERLOAD: TURN A KNOB", RED, 1);   // some slot faded out by the valve
     {   // the budget: what all tracks' slots cost, in thousands of cycles a block
         char line[32], *q = line;
         const char* head = "COST ";
@@ -1335,6 +1365,36 @@ static int open_place(int p) {
     return 1;
 }
 
+// The valve's work on the display thread: the costliest slot still playing fades out at each ask of the audio thread.
+static void valve_frame() {
+    static u32 seen;
+    u32 asked = shed_asked;
+    if (asked == seen) return;
+    seen = asked;
+    int best = -1, most_cost = 0;
+    for (int p = 0; p < PLACES; ++p) {
+        if (shed[p] || !want[p].type || want[p].bypass || over[p] || !place_here(p) || !chain[p >> 1].on) continue;
+        if (is_pack(want[p].type) && !pack_slot[p]) continue;
+        int c = cost_of(want[p].type);
+        if (c > most_cost) { most_cost = c; best = p; }
+    }
+    ++trips;
+    if (best < 0) { op1f_log(2, LOG_FILE, 7, "insert valve: the blocks come late, and no slot of insert's is left playing"); return; }
+    shed[best] = 1;
+    tripped = 1;
+    op1f_log(2, LOG_FILE, 7, "insert valve: the blocks come late: track %d slot %c %s faded out (%d cycles; insert most of late %u)", (best >> 1) + 1, 'A' + (best & 1),
+             name_of(want[best].type), most_cost, recent_most);
+}
+
+static void valve_open(u32 ms) {
+    (void)ms;
+    if (!tripped) return;
+    int n = 0;
+    for (int p = 0; p < PLACES; ++p) { n += shed[p] != 0; shed[p] = 0; }
+    tripped = 0;
+    op1f_log(3, LOG_FILE, 8, "insert valve: open again, %d slot(s) back", n);
+}
+
 static int pickable(int p, int type) {
     if (!type || type == want[p].type) return 1;
     return offered(type) && fits(p, type) && (!is_pack(type) || pack_room(p));
@@ -1373,7 +1433,7 @@ static void list_pick(int base, int k, int track, u32 ms) {
 // One knob event of insert's page, in order.
 static void knob_event(const KnobEvent* e, int track, u32 ms) {
     if (track < 0 || track >= tracks_here()) return;
-    tripped = 0;                                        // a knob opens the valve again
+    valve_open(ms);                                     // a knob opens the valve again
     int base = track * SLOTS;
     if (e->what == (u32)OP1F_TURN && e->key < (u32)KNOBS) {
         int k = (int)e->key, steps = e->turn / STEP;
@@ -1648,6 +1708,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
     }
     tape_load();
     budget_frame();
+    valve_frame();
     pack_places_frame();
     stock_frame();
     make_list();
