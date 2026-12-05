@@ -1,4 +1,4 @@
-// Made for OS 1.7.3. The pack `insert`, version 9: a chain of two effect slots on each of the tape tracks 1 to 4.
+// Made for OS 1.7.3. The pack `insert`, version 10: a chain of two effect slots on each of the tape tracks 1 to 4.
 //
 // The owner, in tape mode: a short press of the help key opens the chain page of the selected track, and closes it. Held,
 // the help key shows the firmware's overlay as ever. T1 to T4 pick the track as ever, on every page of insert.
@@ -237,6 +237,54 @@ static int stock_of(int type) {
 // Whether the owner may pick a type here now.
 static int offered(int type) { if (is_pack(type)) return pack_usable(rack_entry((unsigned)(type - PACK0))); return EFFECTS[effect_of(type)].stock < 0 || stock_of(type) >= 0; }
 
+// ---------------------------------------------------------------- the budget
+//
+// Insert keeps the cycles of all its slots under BUDGET a block (25 % of a block of 581,000 cycles). A slot costs what
+// its effect was measured to take at most (the unit's own, 2026-12-04, emulator and unit), what a pack's effect
+// declares, and SLOT_COST for insert's copy and mix around it. Every slot with an effect counts, bypassed or not, so a
+// bypass taken off or a chain switched on never goes over. A pick that would go over is refused (greyed in the list);
+// a tape whose chains cost more is taken in place order (track 1 A, 1 B, 2 A...) until the budget, and the slots past
+// it pass the sound (OVER BUDGET) and stay kept as they are. On the unit, insert at about 31 % in steady play made no
+// late block; at about 40 % with picks and tape loads, it did.
+enum { BUDGET = 145000, SLOT_COST = 5000 };
+static const int STOCK_COST[11] = { 22000, 53000, 83000, 47000, 40000, 40000, 41000, 45000, 0, 36000, 18000 };
+static volatile int over[PLACES];                       // the frame function: the place is past the budget and passes the sound
+
+static int cost_of(int type) {
+    if (!type) return 0;
+    if (is_pack(type)) {
+        const Op1fRackEntry* e = rack_entry((unsigned)(type - PACK0));
+        return (pack_usable(e) ? (int)e->effect->cycles : 0) + SLOT_COST;
+    }
+    int t = effect_of(type);
+    int st = EFFECTS[t].stock;
+    if (st >= 0) return STOCK_COST[st] + SLOT_COST;
+    return (t == 1 ? 8000 : 3000) + SLOT_COST;          // insert's own: low-pass, level
+}
+
+// What the places cost now, the place `except` left out, and those past the budget too.
+static int cost_now(int except) {
+    int sum = 0;
+    for (int p = 0; p < PLACES; ++p) if (p != except && !over[p]) sum += cost_of(want[p].type);
+    return sum;
+}
+static int fits(int p, int type) { return cost_now(p) + cost_of(type) <= BUDGET; }
+
+// Once a frame: which places are past the budget, in place order.
+static void budget_frame() {
+    int sum = 0;
+    for (int p = 0; p < PLACES; ++p) {
+        int cost = cost_of(want[p].type);
+        int was = over[p], now = cost && sum + cost > BUDGET;
+        if (!now) sum += cost;
+        if (now != was) {
+            over[p] = now;
+            op1f_log(3, LOG_FILE, 26, "insert budget: track %d slot %c %s (%d cycles; %d of %d before it)", (p >> 1) + 1, 'A' + (p & 1),
+                     now ? "past the budget: passes the sound" : "within the budget again", cost, sum - (now ? 0 : cost), (int)BUDGET);
+        }
+    }
+}
+
 static void stock_construct(void* storage, int type) {
     if (type == STOCK_TERMINAL) {                       // the factory's own sequence (fx train's construct)
         u8* b = (u8*)storage;
@@ -274,7 +322,7 @@ static void stock_frame() {
     blocks_seen = b_now;
     for (int p = 0; p < PLACES; ++p) {
         Stock* k = &stock[p];
-        int wanted = stock_of(want[p].type);
+        int wanted = over[p] ? -1 : stock_of(want[p].type);
         if (k->type == wanted && k->pending) {          // warm a block, or publish
             if (!moving && k->warm_left > 0) { stock_warm(k); --k->warm_left; }
             if (moving || k->warm_left <= 0) {
@@ -449,7 +497,7 @@ extern "C" void op1f_insert_block() {
         for (int s = 0; s < SLOTS; ++s) {
             int p = t * SLOTS + s;
             Slot* sl = &slot[p];
-            int type = slot_type(want[p].type);
+            int type = over[p] ? 0 : slot_type(want[p].type);
             if (sl->amount == 0 && sl->type != type) { sl->type = type; forget(sl); }     // swapped only while nothing is heard of it
             target[p] = live && sl->type == type && type != 0 && !want[p].bypass ? held_to(want[p].amount, AMOUNT_MOST) << 4 : 0;
             if (live && sl->type != 0 && (sl->amount || target[p])) work = 1;
@@ -872,11 +920,12 @@ static void card(void* canvas, int x, int p, unsigned colour, const char* letter
     int type = slot_type(w->type);
     const Effect* fx = &EFFECTS[is_pack(type) ? 0 : type];
     const char* name = name_of(type);
-    int quiet = !w->type || w->bypass;
+    int quiet = !w->type || w->bypass || over[p];
     frame_box(canvas, x, 54, 212, 104, quiet ? DARK : colour);
     op1f_paint_text(canvas, x + 10, 62, letter, colour, 2);
     const char* kind = !w->type ? "" : is_pack(type) ? (pack_ready[p] ? "PACK" : "PACK: NOT READY") : fx->stock >= 0 ? "UNIT" : "INSERT";
     if (w->bypass && w->type) kind = "BYPASS";
+    if (over[p] && w->type) kind = "OVER BUDGET";
     op1f_paint_text(canvas, x + 202 - width_of(kind, 1), 64, kind, GREY, 1);
     int scale = width_of(name, 3) <= 192 ? 3 : width_of(name, 2) <= 192 ? 2 : 1;
     op1f_paint_text(canvas, x + 10, 86, name, quiet ? GREY : LIGHT, scale);
@@ -898,6 +947,18 @@ static void paint_chain(void* canvas, int track) {
     else { n[0] = 'O'; n[1] = 'F'; n[2] = 'F'; n[3] = 0; }
     op1f_paint_text(canvas, 468 - width_of(n, 3), 22, n, c->on ? LIGHT : GREY, 3);
     if (tripped) words(canvas, 300, 22, "OVERLOAD: TURN A KNOB", RED, 1);
+    {   // the budget: what all four tracks' slots cost, in thousands of cycles a block
+        char line[32], *q = line;
+        const char* head = "COST ";
+        while (*head) *q++ = *head++;
+        int k_now = 0;
+        for (int acc = cost_now(-1); acc >= 1000; acc -= 1000) ++k_now;      // thousands, with no division
+        q = put_number(q, (u32)k_now);
+        const char* tail = "K / 145K";
+        while (*tail) *q++ = *tail++;
+        *q = 0;
+        op1f_paint_text(canvas, 300, 10, line, cost_now(-1) > BUDGET - 20000 ? RED : GREY, 1);
+    }
     card(canvas, 12, track * SLOTS, BLUE, "A");
     card(canvas, 256, track * SLOTS + 1, OCHRE, "B");
     op1f_paint_box(canvas, 230, 104, 20, 2, GREY);      // A then B
@@ -920,10 +981,12 @@ static void paint_list(void* canvas, int track) {
         int type = list_types[i];
         int y = 96 + row * 20;
         const Effect* fx = &EFFECTS[is_pack(type) ? 0 : type];
-        unsigned c = !offered(type) ? DARK : row == 0 ? LIGHT : GREY;
+        int base = track * SLOTS + (list_knob == BLUE_K ? 0 : 1);
+        int can = offered(type) && fits(base, type);
+        unsigned c = !can ? DARK : row == 0 ? LIGHT : GREY;
         if (row == 0) op1f_paint_box(canvas, 150, y - 4, 180, 20, colour);
         op1f_paint_text(canvas, 160, y, name_of(type), c, 2);
-        const char* group = !type ? "" : is_pack(type) ? "PACK" : fx->stock >= 0 ? (offered(type) ? "UNIT" : "NOT HERE") : "INSERT";
+        const char* group = !type ? "" : !offered(type) ? "NOT HERE" : !fits(base, type) ? "OVER BUDGET" : is_pack(type) ? "PACK" : fx->stock >= 0 ? "UNIT" : "INSERT";
         op1f_paint_text(canvas, 340, y + 4, group, DARK, 1);
     }
     words(canvas, 240, 198, "LET GO TO PICK", GREY, 1);
@@ -1081,7 +1144,9 @@ static void knob_event(const KnobEvent* e, int track, u32 ms) {
             if (list_knob == k && list_moved && view == VIEW_CHAIN) {     // let go: the effect under the cursor
                 int type = list_types[list_at];
                 Want* w = &want[base + k];
-                if (offered(type) && type != w->type) {
+                if (offered(type) && type != w->type && !fits(base + k, type))
+                    op1f_log(3, LOG_FILE, 27, "insert budget: %s refused for track %d slot %c (%d + %d over %d)", name_of(type), track + 1, 'A' + k, cost_now(base + k), cost_of(type), (int)BUDGET);
+                else if (offered(type) && type != w->type) {
                     set_effect(base + k, type);
                     w->bypass = 0;
                     changed(ms);
@@ -1185,6 +1250,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
         list_knob = -1;
     }
     tape_load();
+    budget_frame();
     stock_frame();
     make_list();
     {   // the packs' effects: each place's instance ready, its values in its own numbers
@@ -1199,7 +1265,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
         }
         for (int p = 0; p < PLACES; ++p) {
             int type = want[p].type;
-            if (!is_pack(type)) { pack_ready[p] = 0; last_answer[p] = 1; continue; }
+            if (!is_pack(type) || over[p]) { pack_ready[p] = 0; last_answer[p] = 1; continue; }
             const Op1fRackEntry* en = rack_entry((unsigned)(type - PACK0));
             if (!pack_usable(en)) { pack_ready[p] = 0; continue; }
             for (unsigned i = 0; i < (unsigned)PACK_VALUES; ++i) {
