@@ -48,9 +48,12 @@ op1f_card_insert_ask_0:
     .long 0
     .long 0
     .long insert_changed
-    .long 1
+    .long 2
     .ascii "insert_fx"
     .fill 23, 1, 0
     .long 4
-    .fill 252, 1, 0
+    .ascii "insert_kept"
+    .fill 21, 1, 0
+    .long 4
+    .fill 216, 1, 0
 .size op1f_card_insert_ask_0, .-op1f_card_insert_ask_0

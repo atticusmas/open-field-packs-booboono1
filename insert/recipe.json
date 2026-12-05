@@ -31,6 +31,12 @@
       "files": [
        "tape"
       ]
+     },
+     {
+      "name": "insert_kept",
+      "files": [
+       "tape"
+      ]
      }
     ]
    }
