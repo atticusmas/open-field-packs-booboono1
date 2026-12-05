@@ -10,3 +10,6 @@ build/
 .DS_Store
 __pycache__/
 .planning/
+insert/tools/midi_put
+insert/tools/midi_read
+insert/tools/midi_state
