@@ -1,5 +1,7 @@
 # Requests for Faust, from `insert`
 
+**Answered 2026-12-05: all three built** (base 57 `op1f_rack_page_show`, merged on open-field `main`; fx train 28 exports the two words; 8 tracks 18 `op1f_ext_share`). See `CONTEXT.md`, "Faust's answer". Kept below as sent.
+
 Checked on 2026-12-04 against the newest of each: the base at open-field `main` (base 55, commit `236ad76`), and fx train 27 and 8 tracks 14 at open-field-packs `main` (commit `0851815`). None of them has these yet.
 
 `insert` puts a chain of two effects on each of the OP-1 Field's tape tracks 1 to 4: the unit's own effects (built as fx train builds its wagons), other packs' effects (through the base's rack), and a few of its own. All of it runs on the unit today, and three things would make it better. Each one is small and only adds; nothing that exists changes.
