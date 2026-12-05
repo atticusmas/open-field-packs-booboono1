@@ -1,5 +1,7 @@
 # Requests for Faust, from `insert`
 
+Checked on 2026-12-04 against the newest of each: the base at open-field `main` (base 55, commit `236ad76`), and fx train 27 and 8 tracks 14 at open-field-packs `main` (commit `0851815`). None of them has these yet.
+
 `insert` puts a chain of two effects on each of the OP-1 Field's tape tracks 1 to 4: the unit's own effects (built as fx train builds its wagons), other packs' effects (through the base's rack), and a few of its own. All of it runs on the unit today, and three things would make it better. Each one is small and only adds; nothing that exists changes.
 
 ## 1. Base: show a hosted effect's own page anywhere
@@ -37,6 +39,8 @@ The words aren't in fx train's `exports`, so insert finds them through fx train'
 insert works on a track's own dry output: `sum += wet - dry`, or the exact rebuild near full scale. Stock gives that output for tracks 1 to 4 (`0x8f01e3ec(t)`).
 
 8 tracks resamples tracks 5 to 8 in `op1f_mixer_ext` and adds them, after their gains, straight into the stereo sums. That happens before the stock mixer, where insert's hook sits, and no per-track output is kept ("Tracks 5-8 have no per-track output"). At insert's hook, tracks 5 to 8 exist only inside the sums.
+
+8 tracks 14's new exports (`op1f_ext_api`, `op1f_ext_map`, `op1f_ext_put`, `op1f_ext_quiet`) are about the tape storage of tracks 5 to 8, not their sound. 8 tracks already calls weak hooks for sidechain's duck (`op1f_duck_block_gains`, `op1f_duck_gain`), so a weak hook of this kind has a precedent.
 
 **Ask, smallest first:**
 
