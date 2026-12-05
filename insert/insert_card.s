@@ -7,22 +7,22 @@
  * of them a name stands for; 0 for each the pack has not.
  * Level 2 (module/build_m2_card.h): behind those three, the function a key or a knob is offered to.
  * Level 3 (module/build_m3_card.h): behind it, the pack's list of folders and how many it holds; the list follows the card.
- * Level 4: behind them, the pack's list of asks and how many it holds. Level 7 (module/build_r4_card.h): an ask is
- * a sequencer, the notes heard, a sound stage, working memory, pictures that take a place or values kept in the
- * unit's files; the list follows the card, each ask's table follows the list, and the list of names of an ask of
- * places follows its table.
+ * Level 4: behind them, the pack's list of asks and how many it holds. Level 8 (module/build_r5_card.h): an ask is
+ * a sequencer, the notes heard, a sound stage, working memory, pictures that take a place, values kept in the
+ * unit's files or an effect in the unit's lists of effects; the list follows the card, each ask's table follows
+ * the list, and the list of names of an ask of places follows its table.
  */
 .section .rodata
 .balign 4
 .global op1f_card_insert_level
 .type op1f_card_insert_level, STT_OBJECT
 op1f_card_insert_level:
-    .long op1f_level_7
+    .long op1f_level_8
 .size op1f_card_insert_level, .-op1f_card_insert_level
 .global op1f_card_insert
 .type op1f_card_insert, STT_OBJECT
 op1f_card_insert:
-    .long 0x44524143, 64, 7, 13
+    .long 0x44524143, 64, 8, 14
     .ascii "insert"
     .fill 10, 1, 0
     .long insert_frame

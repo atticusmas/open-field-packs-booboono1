@@ -117,11 +117,10 @@ static inline int is_pack(int type) { return type >= PACK0 && type < PACK0 + PAC
 static inline int slot_type(int type) { return is_pack(type) ? type : effect_of(type); }
 extern "C" const Op1fCard op1f_card_insert OP1F_NAMED("op1f_card_insert");
 
-// Other packs' effects are off in the release (version 11): INSERT_PACKS 0 names no helper of the rack, so the pack
-// needs level 7 only and the list offers the unit's own effects and insert's. Set it to 1 and the card's level to 8 in
-// recipe.json for them (tested on the unit as version 10).
+// Other packs' effects: INSERT_PACKS 1 (from version 14; off in the release, version 11, which needs level 7 only and
+// lists the unit's own effects and insert's). With it the card's level is 8 in recipe.json.
 #ifndef INSERT_PACKS
-#define INSERT_PACKS 0
+#define INSERT_PACKS 1
 #endif
 static const Op1fRackEntry* rack_list(unsigned* count) {
 #if INSERT_PACKS
@@ -144,6 +143,11 @@ static u32 name_sum(const char* s) {                    // FNV-1a folded to 16 b
     u32 h = 2166136261u;
     for (int i = 0; i < 16 && s[i]; ++i) { h ^= (unsigned char)s[i]; h *= 16777619u; }
     return (h ^ (h >> 16)) & 0xffffu;
+}
+
+// Whether an effect declares wagons (base 44): only those have a page a host can show (op1f_rack_page_show).
+static int has_wagons(const Op1fEffect* fx) {
+    return fx && fx->head.bytes >= (unsigned)OP1F_EFFECT_HOSTED_BYTES && *(const unsigned*)((const char*)fx + OP1F_EFFECT_HOSTED_AT) == (unsigned)OP1F_HOSTED_WAGONS;
 }
 
 static int pack_usable(const Op1fRackEntry* e) {
@@ -1118,7 +1122,7 @@ static void paint_list(void* canvas, int track) {
     track_numbers(canvas, track);
     unsigned colour = list_knob == BLUE_K ? BLUE : OCHRE;
     op1f_paint_text(canvas, 468 - width_of("SLOT A", 1), 4, list_knob == BLUE_K ? "SLOT A" : "SLOT B", colour, 1);
-    for (int row = -4; row <= 3; ++row) {
+    for (int row = -3; row <= 4; ++row) {               // from 36 down: clear of the eight track numbers (version 12 drew row -4 under them)
         int i = list_at + row;
         if (i < 0 || i >= list_count) continue;
         int type = list_types[i];
@@ -1375,6 +1379,111 @@ static void say(u32 ms) {
     worst_gap = 0;
 }
 
+// ---------------------------------------------------------------- a pack's effect's own page (base 57)
+//
+// Base 57's op1f_rack_page_show puts the page of the instance at a rack place over insert's page, in any mode, with the
+// four knobs routed to the effect's pack, for an effect that declares wagons (else OP1F_NOT_HERE: insert draws its four
+// values itself). Called once a frame while a slot's page shows a pack's effect; it ends at a frame without the call
+// (help: insert's page takes the tap and goes back to the chain). Both names are weak: a base before 57 offers neither,
+// and insert keeps its own page. The words in and out are the unit's knob words of the effect it stands on; insert
+// keeps values as (value - low) << 16, so they are carried each way as the base carries them (value_of / word_of in
+// open-field's build_r6d_effects.cpp, with the knob rows of the unit's effect at STOCK_KNOB_ROWS).
+extern "C" int op1f_rack_page_show(const Op1fCard* card, unsigned which, int* words) __attribute__((weak));
+extern "C" const unsigned op1f_hosted_2 __attribute__((weak));
+enum { STOCK_TYPES = 11 };
+
+static u32 divided(u32 n, u32 d) {                      // no division on the core: the base's own way
+    u32 q = 0, r = 0;
+    for (int bit = 31; bit >= 0; --bit) {
+        r = (r << 1) | ((n >> bit) & 1u);
+        if (r >= d) { r -= d; q |= 1u << bit; }
+    }
+    return q;
+}
+static void ratio(u32 to, u32 from, u32* q, u32* f) {
+    *q = divided(to, from);
+    u32 rest = to - *q * from;
+    *f = divided((rest << 16) + from - 1u, from);
+}
+
+// The knob row of value i of a pack's effect: answers 0 when its value has no span there (the base holds it fixed).
+static int knob_row(const Op1fRackEntry* en, unsigned i, int* lo, int* hi) {
+    if (en->rides >= (unsigned)STOCK_TYPES || i >= 4u) return 0;
+    u32 row = STOCK_KNOB_ROWS + 48u * en->rides + 6u * i;
+    *lo = (int)*(volatile short*)row;
+    *hi = (int)*(volatile unsigned short*)(row + 2u);
+    return *hi > *lo;
+}
+
+// A value (in the effect's numbers) as the knob's word, and back: as the base maps them.
+static int word_of_value(const Op1fRackEntry* en, unsigned i, int value) {
+    const Op1fParam* pa = &en->effect->params[i];
+    int lo = 0, hi = 0;
+    if (value < pa->low) value = pa->low;
+    if (value > pa->high) value = pa->high;
+    if (!knob_row(en, i, &lo, &hi)) return (int)((u32)lo << 16);
+    u32 q, f;
+    ratio((u32)(hi - lo), (u32)(pa->high - pa->low), &q, &f);
+    u32 d = (u32)(value - pa->low);
+    int v = lo + (int)(d * q + ((d * f) >> 16));
+    if (v > hi) v = hi;
+    return (int)((u32)v << 16);
+}
+static int value_of_word(const Op1fRackEntry* en, unsigned i, u32 word) {
+    const Op1fParam* pa = &en->effect->params[i];
+    int lo = 0, hi = 0;
+    if (!knob_row(en, i, &lo, &hi)) return -1;          // fixed: the caller keeps the value it has
+    int v = lo < 0 ? ((int)word >> 16) : (int)(word >> 16);
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    u32 q, f;
+    ratio((u32)(pa->high - pa->low), (u32)(hi - lo), &q, &f);
+    u32 d = (u32)(v - lo);
+    int out = pa->low + (int)(d * q + ((d * f) >> 16));
+    return out > pa->high ? pa->high : out;
+}
+
+static int hosted_up;                                   // the effect's own page is on the screen (insert's knobs do not come)
+static int hosted_place = -1;                           // the place whose effect's page was asked last frame
+static int hosted_said;
+
+// Once a frame from the frame function: the effect's own page for place p while its slot's page is wanted, or -1.
+static void hosted_page(int p, u32 ms) {
+    if (p < 0 || !op1f_rack_page_show || !&op1f_hosted_2 || !is_pack(want[p].type) || !pack_slot[p] || !pack_ready[p]) {
+        hosted_said = 1;
+        if (hosted_place >= 0) op1f_log(3, LOG_FILE, 34, "insert hosted: the page of track %d slot %c ends", (hosted_place >> 1) + 1, 'A' + (hosted_place & 1));
+        hosted_up = 0; hosted_place = -1;
+        return;
+    }
+    const Op1fRackEntry* en = rack_entry((unsigned)(want[p].type - PACK0));
+    if (!pack_usable(en)) { hosted_up = 0; hosted_place = -1; return; }
+    int words[4];
+    unsigned count = en->effect->count < 4u ? en->effect->count : 4u;
+    for (unsigned i = 0; i < 4u; ++i)
+        words[i] = i < count ? word_of_value(en, i, en->effect->params[i].low + (int)(want[p].words[i] >> 16)) : 0;
+    int answer = op1f_rack_page_show(&op1f_card_insert, (unsigned)(pack_slot[p] - 1), words);
+    if (answer >= 0) {
+        for (unsigned i = 0; i < count; ++i) {
+            if (!(answer & (1 << i))) continue;
+            int v = value_of_word(en, i, (u32)words[i]);
+            if (v < 0) continue;
+            want[p].words[i] = (u32)(v - en->effect->params[i].low) << 16;
+            changed(ms);
+        }
+    }
+    int up = answer >= 0 && (answer & OP1F_HOSTED_PAGE_UP);
+    static int last_p = -1;
+    int state = answer < 0 ? answer : (answer & (OP1F_HOSTED_PAGE_UP | OP1F_HOSTED_PAGE_READY));   // words changed: not logged
+    if (p != last_p || state != hosted_said) {
+        last_p = p;
+        op1f_log(3, LOG_FILE, 33, "insert hosted: track %d slot %c %s (rack place %d): page_show answers %d", (p >> 1) + 1, 'A' + (p & 1),
+                 en->effect->head.name, pack_slot[p] - 1, answer);
+        hosted_said = state;
+    }
+    hosted_place = answer >= 0 ? p : -1;
+    hosted_up = up;
+}
+
 extern "C" void insert_frame(const Op1fFrame* now) {
     if (now->bytes < 40u) return;
     if (!started) { started = 1; all_off(); }
@@ -1417,8 +1526,18 @@ extern "C" void insert_frame(const Op1fFrame* now) {
             unsigned count = 0;
             const Op1fRackEntry* e = rack_list(&count);
             int usable = 0;
-            for (unsigned i = 0; e && i < count; ++i, e = (const Op1fRackEntry*)((const char*)e + e->bytes)) usable += pack_usable(e);
-            op1f_log(3, LOG_FILE, 24, "insert packs: the base lists %u effects, %d offered (layers left out)", count, usable);
+            char paged[96];
+            int n = 0, wagons = 0;
+            paged[0] = 0;
+            for (unsigned i = 0; e && i < count; ++i, e = (const Op1fRackEntry*)((const char*)e + e->bytes)) {
+                usable += pack_usable(e);
+                if (!pack_usable(e) || !has_wagons(e->effect)) continue;
+                ++wagons;
+                for (int c = 0; e->effect->head.name[c] && c < 16 && n < (int)sizeof paged - 2; ++c) paged[n++] = e->effect->head.name[c];
+                if (n < (int)sizeof paged - 2) paged[n++] = ' ';
+                paged[n] = 0;
+            }
+            op1f_log(3, LOG_FILE, 24, "insert packs: the base lists %u effects, %d offered (layers left out); %d with a page of their own: %s", count, usable, wagons, paged);
         }
         for (int p = 0; p < PLACES; ++p) {
             int type = want[p].type;
@@ -1476,7 +1595,9 @@ extern "C" void insert_frame(const Op1fFrame* now) {
             }
         }
     }
-    if (now->page == &op1f_card_insert && view == VIEW_OWN && track != (view_place >> 1)) {    // insert's own page follows too
+    // A pack's effect's own page over insert's (base 57) counts as insert's page: the frame names the effect's card then.
+    int ours = now->page == &op1f_card_insert || (view == VIEW_OWN && hosted_place >= 0 && hosted_place == view_place && now->mode == (u32)MODE_TAPE);
+    if (ours && view == VIEW_OWN && track != (view_place >> 1)) {    // insert's own page follows too
         int s = view_place & 1;
         int q = track >= 0 && track < tracks_here() ? track * SLOTS + s : -1;
         int type = q >= 0 ? slot_type(want[q].type) : 0;
@@ -1491,6 +1612,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
         for (; read != n; ++read) knob_event(&ring[read % EVENTS], track, now->ms);
     }
     if (view == VIEW_OWN && now->page == &op1f_card_insert && !slot_type(want[view_place].type)) view = VIEW_CHAIN;
+    hosted_page(view == VIEW_OWN && ours && now->mode == (u32)MODE_TAPE ? view_place : -1, now->ms);
     tape_keep(now->ms);
     if (now->page == &op1f_card_insert && now->canvas) {
         if (view == VIEW_OWN) paint_own(now->canvas, track);
