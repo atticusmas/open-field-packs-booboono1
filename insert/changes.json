@@ -1,6 +1,17 @@
 {
   "changes": [
     {
+      "version": 12,
+      "date": "2026-12-05",
+      "items": [
+        "Tracks 5 to 8 too, with 8 tracks 18 or later: hold tape and press T1 to T4 to pick them, on the chain page and on an effect's page.",
+        "With 8 tracks the chain page shows all eight track numbers, and the tape screen's mark has two rows.",
+        "One budget for all eight tracks.",
+        "A unit's effect's values read from a tape are held to what its page can set, so a damaged tape can no longer stop the unit as play starts.",
+        "With fx train 28, spring and mother use the names it now offers."
+      ]
+    },
+    {
       "version": 11,
       "date": "2026-12-04",
       "items": [

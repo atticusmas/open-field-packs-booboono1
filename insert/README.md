@@ -1,6 +1,6 @@
 # insert
 
-A chain of two effect slots on each of the OP-1 Field's tape tracks 1 to 4, as an [open-field](https://github.com/LaP0573/open-field) pack for OS 1.7.3. A slot holds one of the unit's own effects or one of insert's own (low-pass, level). Version 11.
+A chain of two effect slots on each of the OP-1 Field's tape tracks 1 to 4 (and 5 to 8 with Faust's 8 tracks 18), as an [open-field](https://github.com/LaP0573/open-field) pack for OS 1.7.3. A slot holds one of the unit's own effects or one of insert's own (low-pass, level). Version 12.
 
 The release offers no other packs' effects: `INSERT_PACKS` is 0 in `insert.cpp`, so insert names no helper of the rack and needs level 7. Set it to 1 and the card's level to 8 in `recipe.json` for them (as version 10 had them, tested on the unit).
 
@@ -61,14 +61,16 @@ Their page is one insert draws: the values on the four knobs. The base shows a h
 
 Every slot with an effect counts, bypassed or not. A pick past the budget is refused. A tape whose chains cost more plays what fits, in place order. The valve stays as before: blocks late by more than 46 ms in all fade the chains out until a knob is turned.
 
-**Kept with the tape:** `insert_fx`, version 2. That is 113 numbers: each track's chain amount and on, then each slot's type, values, amount, bypass and eight words.
+**Kept with the tape:** `insert_fx`, version 3. That is 225 numbers: each of the eight tracks' chain amount and on, then each of the 16 slots' type, values, amount, bypass and eight words. A unit's effect's words are held to what its page can set when a tape is read (words 0 to 3 through the unit's own knob function with no turn, 4 to 7 its first values).
 
 - A pack effect's words hold its values and a 16-bit sum of its name. It is found by its number while the name matches, else by name.
-- Version 1 (one slot per track) is read into slot A.
+- Version 2 (the same for four tracks) is read into tracks 1 to 4, version 1 (one slot per track) into their slot A.
 
 ## Tracks 5 to 8
 
-8 tracks adds tracks 5 to 8 straight into the sums and keeps no per-track output, so insert cannot reach them yet. The ask is in [requests-for-faust.md](requests-for-faust.md).
+From 8 tracks 18 on, 8 tracks keeps each of tracks 5 to 8's share of the sums (`op1f_ext_share`, `op1f_ext_share_blocks`, `op1f_ext_share_at`; insert declares them weak). A share is after the track's strip and the tape level, like the firmware's outputs of tracks 1 to 4, so insert treats the eight tracks alike: `sum += wet - share`, or near full scale the exact rebuild in 8 tracks' own order (tracks 1 to 4 added one by one, saturating; then 8 tracks' sum of 5 to 8, from 0, track 5 first, added once). A share is this block's only when its block number equals 8 tracks' count; otherwise the track added nothing and its dry output is silence. Without 8 tracks, insert offers tracks 1 to 4 and keeps chains on 5 to 8 as they are.
+
+The base gives a host 8 rack places, and eight tracks have 16 slots: a pack's effect (when `INSERT_PACKS` is on) takes a free rack place and keeps it while it holds one; with none free it shows NO PLACE. Delay, cwo, spring and mother share a pool of eight 512 KiB regions (4 MB, as before): the budget lets about five of them play at once.
 
 ## Adding an effect of insert's own
 
