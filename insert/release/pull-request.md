@@ -1,17 +1,17 @@
 # insert: two effect slots on each tape track
 
-The pull request to open-field that adds `catalog/packs/insert.json` (a copy is beside this file). Not opened yet: the owner waits for Faust's answer to `../requests-for-faust.md` first. Before opening it, set `commit` in `insert.json` to the commit that holds the pack to list, and its `sha256` and `bytes` (and the picture's) if they changed; then run `python3.12 -I tools/catalog_check.py --files <folder with insert.pack>` in open-field.
+The pull request to open-field that adds `catalog/packs/insert.json` (a copy is beside this file). Before opening it, set `commit` in `insert.json` to the commit that holds the pack to list, and its `sha256` and `bytes` (and the picture's) if they changed; then run `python3.12 -I tools/catalog_check.py --files <folder with insert.pack>` in open-field.
 
 ---
 
-insert puts a chain of two effects on each of tape tracks 1 to 4: the unit's own effects (built and run as fx train builds its wagons, MIT, credited), and a low-pass and a level of its own. Other packs' effects through the rack are built and were tested on the unit, but are off in this version (`INSERT_PACKS` 0, so it needs level 7 and names no rack helper) until a hosted effect's own page can be shown on a tape track (see the requests). The chain page opens with a help tap in tape mode, and each slot's effect page opens from it. Source: https://github.com/booboono1/open-field-packs/tree/main/insert (manual, README, notes).
+insert puts a chain of two effects on each of tape tracks 1 to 4: the unit's own effects (built and run as fx train builds its wagons, MIT, credited), and a low-pass and a level of its own. Other packs' effects through the rack are built and were tested on the unit, but are off in this version (`INSERT_PACKS` 0, so it needs level 7 and names no rack helper) until owners have base 57's `op1f_rack_page_show`. The chain page opens with a help tap in tape mode, and each slot's effect page opens from it. Source: https://github.com/booboono1/open-field-packs/tree/main/insert (manual, README, notes).
 
 **Firmware changes (6 places):**
 
 - one jump at the tape mixer's entry, `0x8f01f4e0`, beside 8 tracks' call
 - five 8-byte hooks in the effect page's update, so a slot's own page shows its own words, type and meters in tape mode
 
-**Spring and mother** use fx train's region words. fx train doesn't export them, so insert finds them read-only through its patch, checking every instruction, and leaves them out otherwise. Asking to export them, along with two other asks, is in `insert/requests-for-faust.md`.
+**Spring and mother** use fx train's region words, `op1f_spring_base` and `op1f_mother_base`, which insert declares weak. fx train 28 exports them, and insert uses them first (that path not yet tried on a unit). With an older fx train, insert finds them read-only through its patch, checking every instruction. Without fx train, it leaves spring and mother out.
 
 **Budget:** insert keeps itself under 145,000 cycles a block, refusing picks past it. Grid, spring and mother are warmed on silence before they're heard.
 
