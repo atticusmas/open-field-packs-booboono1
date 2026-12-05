@@ -72,7 +72,7 @@ enum { KEPT_VERSION = 3, KEPT_PLACE = 5 + WORDS, KEPT_V1_WORDS = 1 + STOCK_TRACK
        KEPT_WORDS = 1 + TRACKS * 2 + PLACES * KEPT_PLACE };
 enum { BLOCK_CYCLES = 590000, LATE_MOST = 32 * BLOCK_CYCLES, GAP = 8 * BLOCK_CYCLES, NEAR_CLIP = 1 << 30 };
 enum { KEY_HELP = 0, MODE_TAPE = 2, SCREEN_TAPE = 27, TAP_MS = 350, KNOBS = 4, PRESS0 = 61, CLICK0 = 54, SAVE_MS = 400, OPEN_MS = 40, OPEN_MOST_MS = 1000 };
-enum { BLUE_K = 0, OCHRE_K = 1, GREY_K = 2, RED_K = 3, STEP = 1024, LIST_DETENTS = 2, AMOUNT_COARSE = 2 };
+enum { BLUE_K = 0, OCHRE_K = 1, GREY_K = 2, RED_K = 3, STEP = 1024, LIST_DETENTS = 1, AMOUNT_COARSE = 2 };
 
 typedef i32* (*TrackOutputFn)(int track);               // the address of a track's output: 64 left words, 64 right words
 #define STOCK_TRACK_OUTPUT ((TrackOutputFn)0x8f01e3ecu)
@@ -1109,7 +1109,12 @@ enum { MARK_X = 44, MARK_Y = 8 };
 enum { VIEW_CHAIN = 0, VIEW_OWN = 1 };                  // insert's page: the chain, or a place's page for insert's own effect
 
 static int view, view_place;                            // VIEW_OWN: which place
-static int list_knob = -1, list_at, list_rest, list_moved;      // the list while blue or ochre is held and turned
+// The list (the owner, 2026-12-05: press and turn was only comfortable for about 3/4 of a turn): a press and turn of
+// blue or ochre opens it and it stays open after the knob is let go; turns of that knob, held or not, move one effect a
+// detent over the effects that can be picked now (those over the budget or with no rack place are drawn greyed and
+// passed over); a click of that knob picks, help or a click of another knob closes it with nothing changed, as does
+// another track.
+static int list_knob = -1, list_at, list_rest, list_moved, list_track = -1;
 static int held[KNOBS], held_shift[KNOBS];
 
 static int width_of(const char* s, int scale) { int n = 0; while (s[n]) ++n; return n ? (6 * n - 1) * scale : 0; }
@@ -1228,7 +1233,7 @@ static void paint_list(void* canvas, int track) {
         const char* group = !type ? "" : !offered(type) ? "NOT HERE" : !fits(base, type) ? "OVER BUDGET" : !room_ ? "NO PLACE" : is_pack(type) ? "PACK" : fx->stock >= 0 ? "UNIT" : "INSERT";
         op1f_paint_text(canvas, 340, y + 4, group, DARK, 1);
     }
-    words(canvas, 240, 198, "LET GO TO PICK", GREY, 1);
+    words(canvas, 240, 198, "CLICK: PICK   HELP: BACK", GREY, 1);
 }
 
 // A place's page for insert's own effect: blue and ochre its two values.
@@ -1330,6 +1335,41 @@ static int open_place(int p) {
     return 1;
 }
 
+static int pickable(int p, int type) {
+    if (!type || type == want[p].type) return 1;
+    return offered(type) && fits(p, type) && (!is_pack(type) || pack_room(p));
+}
+
+static void list_move(int p, int detents) {
+    for (; detents > 0; --detents) {
+        int i = list_at + 1;
+        while (i < list_count && !pickable(p, list_types[i])) ++i;
+        if (i < list_count) list_at = i; else break;
+    }
+    for (; detents < 0; ++detents) {
+        int i = list_at - 1;
+        while (i >= 0 && !pickable(p, list_types[i])) --i;
+        if (i >= 0) list_at = i; else break;
+    }
+}
+
+static void list_pick(int base, int k, int track, u32 ms) {
+    int type = list_types[list_at];
+    Want* w = &want[base + k];
+    list_knob = -1;
+    if (type == w->type) return;
+    if (offered(type) && is_pack(type) && !pack_room(base + k))
+        op1f_log(3, LOG_FILE, 27, "insert packs: %s refused for track %d slot %c: the base's %d rack places are taken", name_of(type), track + 1, 'A' + k, (int)OP1F_RACK_PLACES);
+    else if (offered(type) && !fits(base + k, type))
+        op1f_log(3, LOG_FILE, 27, "insert budget: %s refused for track %d slot %c (%d + %d over %d)", name_of(type), track + 1, 'A' + k, cost_now(base + k), cost_of(type), (int)BUDGET);
+    else if (offered(type) || !type) {
+        set_effect(base + k, type);
+        w->bypass = 0;
+        changed(ms);
+        op1f_log(3, LOG_FILE, 10, "insert: track %d slot %c now %s", track + 1, 'A' + k, name_of(type));
+    }
+}
+
 // One knob event of insert's page, in order.
 static void knob_event(const KnobEvent* e, int track, u32 ms) {
     if (track < 0 || track >= tracks_here()) return;
@@ -1358,12 +1398,20 @@ static void knob_event(const KnobEvent* e, int track, u32 ms) {
             changed(ms);
             return;
         }
-        if (held[k]) {                                  // press and turn: the list (blue, ochre); shift + press + turn: free
-            if (held_shift[k] || (k != BLUE_K && k != OCHRE_K)) return;
-            if (list_knob != k) { list_knob = k; list_at = list_index(slot_type(want[base + k].type)); list_rest = 0; }
+        if (list_knob >= 0 && view == VIEW_CHAIN) {    // the list is open: its knob moves it, the others do nothing
+            if (k != list_knob) return;
             list_rest += steps;
-            while (list_rest >= LIST_DETENTS) { list_rest -= LIST_DETENTS; if (list_at < list_count - 1) ++list_at; }
-            while (list_rest <= -LIST_DETENTS) { list_rest += LIST_DETENTS; if (list_at > 0) --list_at; }
+            int d = 0;
+            while (list_rest >= LIST_DETENTS) { list_rest -= LIST_DETENTS; ++d; }
+            while (list_rest <= -LIST_DETENTS) { list_rest += LIST_DETENTS; --d; }
+            list_move(base + k, d);
+            list_moved = 1;
+            return;
+        }
+        if (held[k] && view == VIEW_CHAIN) {            // press and turn opens the list (blue, ochre); shift + press + turn: free
+            if (held_shift[k] || (k != BLUE_K && k != OCHRE_K)) return;
+            list_knob = k; list_track = track; list_at = list_index(slot_type(want[base + k].type)); list_rest = 0;
+            list_move(base + k, steps > 0 ? 1 : -1);
             list_moved = 1;
             return;
         }
@@ -1377,25 +1425,9 @@ static void knob_event(const KnobEvent* e, int track, u32 ms) {
         if (e->what == (u32)OP1F_DOWN || e->what == (u32)OP1F_DOWN_SHIFT) {
             held[k] = 1;
             held_shift[k] = e->what == (u32)OP1F_DOWN_SHIFT || e->shift;
-            if (list_knob == k) list_knob = -1;
             list_moved = 0;
         } else if (e->what == (u32)OP1F_UP) {
-            held[k] = 0;
-            if (list_knob == k && list_moved && view == VIEW_CHAIN) {     // let go: the effect under the cursor
-                int type = list_types[list_at];
-                Want* w = &want[base + k];
-                if (offered(type) && type != w->type && is_pack(type) && !pack_room(base + k))
-                    op1f_log(3, LOG_FILE, 27, "insert packs: %s refused for track %d slot %c: the base's %d rack places are taken", name_of(type), track + 1, 'A' + k, (int)OP1F_RACK_PLACES);
-                else if (offered(type) && type != w->type && !fits(base + k, type))
-                    op1f_log(3, LOG_FILE, 27, "insert budget: %s refused for track %d slot %c (%d + %d over %d)", name_of(type), track + 1, 'A' + k, cost_now(base + k), cost_of(type), (int)BUDGET);
-                else if (offered(type) && type != w->type) {
-                    set_effect(base + k, type);
-                    w->bypass = 0;
-                    changed(ms);
-                    op1f_log(3, LOG_FILE, 10, "insert: track %d slot %c now %s", track + 1, 'A' + k, name_of(type));
-                }
-            }
-            if (list_knob == k) list_knob = -1;
+            held[k] = 0;                                // let go: the list stays open
         }
         return;
     }
@@ -1403,6 +1435,11 @@ static void knob_event(const KnobEvent* e, int track, u32 ms) {
         int k = (int)e->key - CLICK0;
         int shifted = e->what == (u32)OP1F_DOWN_SHIFT || e->shift;
         if (view == VIEW_OWN) return;
+        if (list_knob >= 0) {                           // the list open: its knob's click picks, another's closes it
+            if (k == list_knob && !shifted) list_pick(base, k, track, ms);
+            else list_knob = -1;
+            return;
+        }
         if (k == BLUE_K || k == OCHRE_K) {
             Want* w = &want[base + k];
             if (!shifted) { open_place(base + k); return; }      // the owner, 2026-12-04: a click opens, shift + click bypasses
@@ -1592,7 +1629,8 @@ extern "C" void insert_frame(const Op1fFrame* now) {
         seen_taps = t_now;
         seen_reopen = r_now;
         if (by_tap && now->page == &op1f_card_insert) {
-            if (view == VIEW_OWN) view = VIEW_CHAIN;
+            if (list_knob >= 0) list_knob = -1;         // help over the list: back to the chain, nothing changed
+            else if (view == VIEW_OWN) view = VIEW_CHAIN;
             else op1f_page_close(&op1f_card_insert);
         } else if (now->page != &op1f_card_insert) {
             if (by_tap) view = VIEW_CHAIN;              // a reopen by the frame function keeps the view it set
@@ -1721,6 +1759,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
         else if (type && fxpage_open(q)) { op1f_page_close(&op1f_card_insert); view = VIEW_CHAIN; }
         else view = VIEW_CHAIN;
     }
+    if (list_knob >= 0 && track != list_track) list_knob = -1;   // another track: the list closes, nothing changed
     {   // the knob events of insert's page, in order
         static u32 read;
         u32 n = written;
@@ -1732,7 +1771,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
     tape_keep(now->ms);
     if (now->page == &op1f_card_insert && now->canvas) {
         if (view == VIEW_OWN) paint_own(now->canvas, track);
-        else if (list_knob >= 0 && held[list_knob]) paint_list(now->canvas, track);
+        else if (list_knob >= 0) paint_list(now->canvas, track);
         else paint_chain(now->canvas, track);
     } else if (!now->page && now->canvas && now->mode == (u32)MODE_TAPE && now->screen == (u32)SCREEN_TAPE) mark(now->canvas, track);
     say(now->ms);
