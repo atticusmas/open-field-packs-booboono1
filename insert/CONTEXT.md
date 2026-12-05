@@ -13,7 +13,7 @@ An open-field pack for his OP-1 Field (OS 1.7.3): an insert FX slot on tape trac
 | What | Where |
 |---|---|
 | This pack | `~/open-field-projects/open-field-packs/insert/` |
-| The repo | private `booboono1/open-field-packs`, branch `main` (no `stable` yet: the owner says nothing is stable) |
+| The repo | **public** `booboono1/open-field-packs` (made public 2026-12-04 for insert's release), branch `main` |
 | Build | from the repo's top: `python3.12 -I build.py --open-field ~/open-field insert` (`--make` rewrites the card and table; `--keep` puts the pack at the top, only for a pack tried on a unit) |
 | Tools of this work | `insert/tools/` (below) |
 | Old copy, superseded | `~/open-field-projects/track-insert` (stage 1 only; can be deleted) |
@@ -183,6 +183,8 @@ Checked 2026-12-04 against the newest: the base at open-field `main` (base 55, `
 - Before chasing a knob or a page that "does not work", look at the sound's LFO (T4): synth sound 3's LFO aimed at its effect looked like a dead ochre knob on 2026-12-04.
 
 ## Rules agreed with the owner
+
+- **The repository is public (2026-12-04).** Commits are authored as `booboono1 <256964826+booboono1@users.noreply.github.com>` (set in this repository's git config); write "the owner", never a personal name, email or home path, in any file or commit message. The history was rewritten once to remove them; a backup bundle of the old history is kept outside the repository.
 
 - Never put firmware bytes, listings, unit logs or stock pictures into a repository. Logs and listings stay in the session scratchpad.
 - Say what was tried where: emulator, Mac or unit. A build or emulator run is not proof the unit works.
