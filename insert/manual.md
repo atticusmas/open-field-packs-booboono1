@@ -1,6 +1,6 @@
 # insert
 
-Two effect slots on each of the tape's tracks 1 to 4, one after the other, like an insert chain in a mixer. A slot holds one of the unit's own effects (delay, grid, punch, phone, nitro, cwo, terminal, spring, mother, fazer), an effect from another pack, or one of insert's own (low-pass, level). The effects work on the tape as it plays.
+Two effect slots on each of the tape's tracks 1 to 4, one after the other, like an insert chain in a mixer. A slot holds one of the unit's own effects (delay, grid, punch, phone, nitro, cwo, terminal, spring, mother, fazer) or one of insert's own (low-pass, level). The effects work on the tape as it plays.
 
 ## Open the chain page
 
@@ -23,7 +23,7 @@ The page shows the track's two slots: **A** on the left, then **B**. The sound g
 
 ## Pick an effect
 
-Press **blue** (for slot A) or **ochre** (for slot B), keep it pressed and turn it. The list comes up. Let go on the effect you want. OFF is at the top, then the unit's own effects, then other packs' effects (marked PACK), then insert's own (marked INSERT).
+Press **blue** (for slot A) or **ochre** (for slot B), keep it pressed and turn it. The list comes up. Let go on the effect you want. OFF is at the top, then the unit's own effects (marked UNIT), then insert's own (marked INSERT).
 
 An effect greyed out with OVER BUDGET would take insert past what it may spend. See "The budget".
 
@@ -32,7 +32,6 @@ An effect greyed out with OVER BUDGET would take insert past what it may spend. 
 Click the slot's knob (blue or ochre) to open its effect page. Tap **help** to go back to the chain.
 
 - **The unit's own effects:** their own page, as on a sound. The four knobs set the effect for this track's slot, not for your sounds.
-- **Other packs' effects:** a page with the effect's values on the four knobs. Shift turns them in single steps. Their own pages, and any controls they keep under shift, are not shown on a tape track yet.
 - **Low-pass:** blue is the cutoff, ochre the resonance.
 - **Level:** blue is the level.
 
@@ -46,11 +45,12 @@ An effect that would go past the limit is greyed out in the list and cannot be p
 
 ## Kept with the tape
 
-Every slot, value, amount and bypass is kept with the tape. They come back when you load it again. Other packs' effects are found by name, so a tape keeps them when you install or remove other packs.
+Every slot, value, amount and bypass is kept with the tape. They come back when you load it again.
 
 ## What to know
 
 - Tracks 1 to 4 only. Tracks 5 to 8 of 8 tracks are not reached yet.
+- Other packs' effects are not offered in this version.
 - **Spring** and **mother** need **fx train** on the unit. Without it they are greyed out.
 - **Fazer** is offered only while your unit has it unlocked.
 - When the tape plays, the tape screen shows FX and a box for each track whose chain plays.

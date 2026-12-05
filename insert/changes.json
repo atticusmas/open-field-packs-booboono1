@@ -1,9 +1,15 @@
-{"changes": [
-  {"version": 10, "date": "2026-12-04", "items": [
-    "Two effect slots on each tape track 1 to 4: tap help in tape mode for the chain page.",
-    "The unit's own effects, other packs' effects and insert's low-pass and level, picked by holding blue or ochre and turning.",
-    "Click a slot's knob for its effect page; shift + click bypasses it; grey swaps the slots; red sets the chain.",
-    "A budget keeps insert under a quarter of the processor: effects that would go past it are greyed out.",
-    "Everything is kept with the tape."
-  ]}
-]}
+{
+  "changes": [
+    {
+      "version": 11,
+      "date": "2026-12-04",
+      "items": [
+        "Two effect slots on each tape track 1 to 4: tap help in tape mode for the chain page.",
+        "The unit's own effects (spring and mother with fx train) and insert's low-pass and level, picked by holding blue or ochre and turning.",
+        "Click a slot's knob for its effect page; shift + click bypasses it; grey swaps the slots; red sets the chain.",
+        "A budget keeps insert under a quarter of the processor: effects that would go past it are greyed out.",
+        "Everything is kept with the tape."
+      ]
+    }
+  ]
+}

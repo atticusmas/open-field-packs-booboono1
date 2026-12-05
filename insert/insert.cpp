@@ -1,4 +1,4 @@
-// Made for OS 1.7.3. The pack `insert`, version 10: a chain of two effect slots on each of the tape tracks 1 to 4.
+// Made for OS 1.7.3. The pack `insert`, version 11: a chain of two effect slots on each of the tape tracks 1 to 4.
 //
 // The owner, in tape mode: a short press of the help key opens the chain page of the selected track, and closes it. Held,
 // the help key shows the firmware's overlay as ever. T1 to T4 pick the track as ever, on every page of insert.
@@ -100,9 +100,24 @@ static inline int is_pack(int type) { return type >= PACK0 && type < PACK0 + PAC
 static inline int slot_type(int type) { return is_pack(type) ? type : effect_of(type); }
 extern "C" const Op1fCard op1f_card_insert OP1F_NAMED("op1f_card_insert");
 
+// Other packs' effects are off in the release (version 11): INSERT_PACKS 0 names no helper of the rack, so the pack
+// needs level 7 only and the list offers the unit's own effects and insert's. Set it to 1 and the card's level to 8 in
+// recipe.json for them (tested on the unit as version 10).
+#ifndef INSERT_PACKS
+#define INSERT_PACKS 0
+#endif
+static const Op1fRackEntry* rack_list(unsigned* count) {
+#if INSERT_PACKS
+    return op1f_rack_list(&op1f_card_insert, count);
+#else
+    *count = 0;
+    return 0;
+#endif
+}
+
 static const Op1fRackEntry* rack_entry(unsigned id) {
     unsigned count = 0;
-    const Op1fRackEntry* e = op1f_rack_list(&op1f_card_insert, &count);
+    const Op1fRackEntry* e = rack_list(&count);
     for (unsigned i = 0; e && i < count; ++i, e = (const Op1fRackEntry*)((const char*)e + e->bytes))
         if (e->id == id) return e;
     return 0;
@@ -531,8 +546,12 @@ extern "C" void op1f_insert_block() {
                     for (int i = 0; i < PACK_VALUES; ++i) v[i] = pack_values[p][i];
                     Op1fRackRun run = { (unsigned)sizeof(Op1fRackRun), (unsigned)(sl->type - PACK0), (unsigned)OP1F_RACK_VALUES, (unsigned)SAMPLES,
                                         y[0], y[1], v, 1u, fresh ? 1u : 0u };
+#if INSERT_PACKS
                     if (op1f_rack_run(&op1f_card_insert, (unsigned)p, &run) == 0) ++pack_runs;
                     else ++pack_refused;
+#else
+                    (void)run;
+#endif
                 }
             } else if (fx->stock >= 0) {                // the unit's own effect works on both sides at once, in place
                 for (int i = 0; i < SAMPLES; ++i) { y[0][i] = in[0][i]; y[1][i] = in[1][i]; }
@@ -808,7 +827,7 @@ static void tape_load() {
                 if (pack_usable(e) && name_sum(e->effect->head.name) == sum) type = w[0];
                 else {
                     unsigned count = 0;
-                    const Op1fRackEntry* f = op1f_rack_list(&op1f_card_insert, &count);
+                    const Op1fRackEntry* f = rack_list(&count);
                     for (unsigned i = 0; f && i < count; ++i, f = (const Op1fRackEntry*)((const char*)f + f->bytes))
                         if (pack_usable(f) && name_sum(f->effect->head.name) == sum) { type = PACK0 + (int)f->id; break; }
                 }
@@ -974,7 +993,7 @@ static void paint_chain(void* canvas, int track) {
 static void paint_list(void* canvas, int track) {
     track_numbers(canvas, track);
     unsigned colour = list_knob == BLUE_K ? BLUE : OCHRE;
-    op1f_paint_text(canvas, 468 - width_of("SLOT A", 2), 10, list_knob == BLUE_K ? "SLOT A" : "SLOT B", colour, 2);
+    op1f_paint_text(canvas, 468 - width_of("SLOT A", 1), 4, list_knob == BLUE_K ? "SLOT A" : "SLOT B", colour, 1);
     for (int row = -4; row <= 3; ++row) {
         int i = list_at + row;
         if (i < 0 || i >= list_count) continue;
@@ -1066,7 +1085,7 @@ static void make_list() {
     int n = 0;
     for (int i = 0; i < (int)LIST_COUNT; ++i) if (EFFECTS[LIST[i]].stock >= 0 || LIST[i] == 0) list_types[n++] = LIST[i];
     unsigned count = 0;
-    const Op1fRackEntry* e = op1f_rack_list(&op1f_card_insert, &count);
+    const Op1fRackEntry* e = rack_list(&count);
     for (unsigned i = 0; e && i < count && n < (int)(LIST_COUNT + OP1F_EFFECTS_MOST); ++i, e = (const Op1fRackEntry*)((const char*)e + e->bytes))
         if (pack_usable(e) && e->id < (unsigned)PACK_IDS) list_types[n++] = PACK0 + (int)e->id;
     for (int i = 0; i < (int)LIST_COUNT; ++i) if (EFFECTS[LIST[i]].stock < 0 && LIST[i] != 0) list_types[n++] = LIST[i];
@@ -1258,7 +1277,7 @@ extern "C" void insert_frame(const Op1fFrame* now) {
         if (!said_list) {
             said_list = 1;
             unsigned count = 0;
-            const Op1fRackEntry* e = op1f_rack_list(&op1f_card_insert, &count);
+            const Op1fRackEntry* e = rack_list(&count);
             int usable = 0;
             for (unsigned i = 0; e && i < count; ++i, e = (const Op1fRackEntry*)((const char*)e + e->bytes)) usable += pack_usable(e);
             op1f_log(3, LOG_FILE, 24, "insert packs: the base lists %u effects, %d offered (layers left out)", count, usable);
@@ -1272,7 +1291,11 @@ extern "C" void insert_frame(const Op1fFrame* now) {
                 const Op1fParam* pa = &en->effect->params[i < en->effect->count ? i : 0];
                 pack_values[p][i] = i < en->effect->count ? pa->low + held_to((int)(want[p].words[i] >> 16), pa->high - pa->low) : 0;
             }
+#if INSERT_PACKS
             int answer = op1f_rack_ready(&op1f_card_insert, (unsigned)p, (unsigned)(type - PACK0));
+#else
+            int answer = OP1F_NOT_HERE;
+#endif
             pack_ready[p] = answer == 0;
             if (answer != last_answer[p]) {
                 last_answer[p] = answer;
