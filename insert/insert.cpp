@@ -704,6 +704,7 @@ extern "C" volatile u32 op1f_insert_fxread_drum OP1F_NAMED("op1f_insert_fxread_d
 extern "C" volatile u32 op1f_insert_fxtype_synth OP1F_NAMED("op1f_insert_fxtype_synth");
 extern "C" volatile u32 op1f_insert_fxtype_drum OP1F_NAMED("op1f_insert_fxtype_drum");
 extern "C" volatile u32 op1f_insert_fxmeter OP1F_NAMED("op1f_insert_fxmeter");
+extern "C" volatile u32 op1f_insert_fxon OP1F_NAMED("op1f_insert_fxon");     // not 0: the sounds' "is the effect on" answer on, so a track's page never shows FX OFF (insert.s)
 static volatile u32 fxpage_type;                        // the place's type, for the page's read of a slot's type
 
 extern "C" u32 insert_tape_screen(void* self) OP1F_NAMED("insert_tape_screen");
@@ -740,6 +741,7 @@ static int fxpage_open(int p) {
     op1f_insert_fxtype_synth = ((u32)&fxpage_type - 0x11904794u) >> 2;
     op1f_insert_fxtype_drum = ((u32)&fxpage_type - 0x119047b4u) >> 2;
     op1f_insert_fxmeter = (u32)stock[p].meter - 0x119047d4u;
+    op1f_insert_fxon = 1;
     u32 scr = ((ScreenOfFn)0x8fc273f0u)((u32)st);
     fxpage_place = p;
     fxpage_screen = (int)scr;
@@ -754,6 +756,7 @@ static void fxpage_end() {
     op1f_insert_fxtype_synth = 0;
     op1f_insert_fxtype_drum = 0;
     op1f_insert_fxmeter = 0;
+    op1f_insert_fxon = 0;
     fxpage_screen = 0;
     fxpage_place = -1;
     fxpage_request();

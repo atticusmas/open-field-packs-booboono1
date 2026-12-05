@@ -1,6 +1,13 @@
 {
   "changes": [
     {
+      "version": 13,
+      "date": "2026-12-05",
+      "items": [
+        "A unit's effect's page opened from a tape track no longer shows FX OFF when the current synth or drum sound has its own effect switched off."
+      ]
+    },
+    {
       "version": 12,
       "date": "2026-12-05",
       "items": [

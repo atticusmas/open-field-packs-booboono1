@@ -199,3 +199,57 @@ op1f_insert_room_meter:
 .global op1f_insert_fxmeter
 op1f_insert_fxmeter:
     .space 4
+
+/* The FX OFF of a sound over a track's page. Every effect page asks whether the current sound's effect is on, through
+ * the synth's 0x8d5042a8(slot) (its fx_active byte, 0x84a0154c + slot) or the drum's 0x8d504278(slot) (0x84a0155c +
+ * slot), and draws FX OFF when not (seen asked from 0x8d516800 and from 0x8fc563f0). In tape mode that is the sound's
+ * effect, not the track's. The hooks replace each one's first load (R1 = the byte table, before its LINK): while
+ * insert shows a track's stock page (op1f_insert_fxon not 0) it answers 1 and returns; else the load as it was. R0
+ * (the slot) is kept; only R1, P0 and ASTAT are written, all free at a function's start (R1 is the displaced load's).
+ * The audio thread reads the bytes itself, never through these.
+ */
+.text
+.align 2
+.global op1f_insert_fxon_synth_entry
+.type op1f_insert_fxon_synth_entry, STT_FUNC
+op1f_insert_fxon_synth_entry:
+    P0.H = op1f_insert_fxon;
+    P0.L = op1f_insert_fxon;
+    R1 = [P0];
+    CC = R1 == 0;
+    IF CC JUMP .Lfos_go;
+    R0 = 1;
+    RTS;
+.Lfos_go:
+    P0.H = op1f_insert_room_fxon_synth;
+    P0.L = op1f_insert_room_fxon_synth;
+    JUMP (P0);
+.size op1f_insert_fxon_synth_entry, .-op1f_insert_fxon_synth_entry
+
+.global op1f_insert_fxon_drum_entry
+.type op1f_insert_fxon_drum_entry, STT_FUNC
+op1f_insert_fxon_drum_entry:
+    P0.H = op1f_insert_fxon;
+    P0.L = op1f_insert_fxon;
+    R1 = [P0];
+    CC = R1 == 0;
+    IF CC JUMP .Lfod_go;
+    R0 = 1;
+    RTS;
+.Lfod_go:
+    P0.H = op1f_insert_room_fxon_drum;
+    P0.L = op1f_insert_room_fxon_drum;
+    JUMP (P0);
+.size op1f_insert_fxon_drum_entry, .-op1f_insert_fxon_drum_entry
+
+.section .bss
+.balign 4
+.global op1f_insert_room_fxon_synth
+op1f_insert_room_fxon_synth:
+    .space 16
+.global op1f_insert_room_fxon_drum
+op1f_insert_room_fxon_drum:
+    .space 16
+.global op1f_insert_fxon
+op1f_insert_fxon:
+    .space 4
