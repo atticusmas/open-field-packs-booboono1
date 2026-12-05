@@ -5,7 +5,7 @@ Read this first in a new session, then `README.md` (this folder) and the top `RE
 ## Start here (2026-12-05, evening)
 
 **State.**
-- **The unit** runs version 11's chain line as last installed (the warm-up build, SHA-256 `ff4f84bd…`, or the packs build `8a4c4458…`; check with `tools/unit_state.mjs`), with 8 tracks 14 and fx train 21. Nothing was installed on 2026-12-05.
+- **The unit**, as last recorded: insert version 9 (the packs build, SHA-256 `8a4c4458…`, kept 2026-12-04 about 19:36; versions 10 and 11 were never installed), with 8 tracks 14 and fx train 21. Nothing was installed on 2026-12-05. Check with `tools/unit_state.mjs` before a test.
 - **`main`** holds the release, version 11 (`1c4d648`, `insert.pack` SHA-256 `86a974d5…`).
 - **Branch `tracks8`** holds version 12: tracks 5 to 8 with 8 tracks 18, and words read from a tape held to their range. Emulator only. `out/insert.pack` 52,020 bytes, SHA-256 `c08ae518…` (rebuild: `git checkout tracks8`, `python3.12 -I build.py --open-field ~/open-field insert`). Details: "Tracks 5 to 8: built" below.
 - **The catalog pull request is open:** https://github.com/LaP0573/open-field/pull/173 (version 11; fork `booboono1/open-field`, branch `catalog-insert`). Faust has not answered it yet.
