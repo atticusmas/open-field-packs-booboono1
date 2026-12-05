@@ -4,7 +4,7 @@ The pull request to open-field that adds `catalog/packs/insert.json` (a copy is 
 
 ---
 
-insert puts a chain of two effects on each of tape tracks 1 to 4: the unit's own effects (built and run as fx train builds its wagons, MIT, credited), other packs' effects through the rack (level 8), and a low-pass and a level of its own. The chain page opens with a help tap in tape mode, and each slot's effect page opens from it. Source: https://github.com/booboono1/open-field-packs/tree/main/insert (manual, README, notes).
+insert puts a chain of two effects on each of tape tracks 1 to 4: the unit's own effects (built and run as fx train builds its wagons, MIT, credited), and a low-pass and a level of its own. Other packs' effects through the rack are built and were tested on the unit, but are off in this version (`INSERT_PACKS` 0, so it needs level 7 and names no rack helper) until a hosted effect's own page can be shown on a tape track (see the requests). The chain page opens with a help tap in tape mode, and each slot's effect page opens from it. Source: https://github.com/booboono1/open-field-packs/tree/main/insert (manual, README, notes).
 
 **Firmware changes (6 places):**
 
@@ -19,7 +19,7 @@ insert puts a chain of two effects on each of tape tracks 1 to 4: the unit's own
 
 - the chain page and its 24 knob gestures
 - the ten unit effects and their pages, with T1 to T4
-- pack effects: pong, syrup, chroma, lint, footage
+- pack effects (version 10, with `INSERT_PACKS` 1): pong, syrup, chroma, lint, footage
 - keeping across tape switches, including a pack effect whose number had moved
 - steady play at about 31% of a block with no late audio blocks
 
