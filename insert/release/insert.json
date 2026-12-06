@@ -8,7 +8,7 @@
   ],
   "description": "Two effect slots on each tape track: the unit's effects, other packs' effects, a low-pass and a level. Tap help in tape mode.",
   "repository": "https://github.com/booboono1/open-field-packs",
-  "commit": "e6eed1fa89632d3eb933271c7675c1385227db49",
+  "commit": "da37d1d2af1b42a03e2d3f731d4c5629991c98ae",
   "path": "insert.pack",
   "sha256": "d9b50228550207ead72e0d9a6ad5d1e63ea419e1feb41ad522f0de84ea4c57e1",
   "bytes": 62652,
