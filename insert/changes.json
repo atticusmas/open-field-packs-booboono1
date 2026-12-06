@@ -1,6 +1,13 @@
 {
   "changes": [
     {
+      "version": 15,
+      "date": "2026-12-06",
+      "items": [
+        "With 8 tracks the effect list starts right of the eight track numbers: its top row no longer runs over the marks under tracks 6 to 8."
+      ]
+    },
+    {
       "version": 14,
       "date": "2026-12-06",
       "items": [
