@@ -31,8 +31,12 @@
 // A track's chain: slot A works on the dry output and is mixed with it by its amount, slot B works on that and is mixed
 // with it by its own amount, and the chain's amount mixes the result with the dry output. Amounts move a step a sample.
 //
-// The valve. Blocks are 581,000 cycles apart; one is late past 590,000. The processor is overloaded when 8 of the last
-// 64 blocks came 10 % late or more (640,000: past 590,000 alone the unit's heavy patches jitter, unit 2026-12-05), or when they came late by more than 32 blocks in all (46 ms), net of the others. Then the most
+// The valve. Blocks are 581,000 cycles apart; one is late past 590,000. The processor is overloaded when the blocks are
+// behind by more than 3 blocks (4.4 ms) net: each block's lateness added, each early one's taken off, so a late start
+// that the next blocks catch up with (the firmware's buffer has room for it) counts for nothing. (A count of late gaps,
+// tried first, faded slots with no dropout: the emulator's timed soaks have hundreds of gaps past 800,000 cycles that
+// are caught up at once.) Before version 14 the net lateness had to pass 32 blocks (46 ms), which a mild overload took
+// 1,200 blocks to reach, or when they came late by more than 32 blocks in all (46 ms), net of the others. Then the most
 // costly slot still playing glides off (OVERLOAD on its card), and if the blocks keep coming late the next one, until
 // the owner turns a knob of the page. It gives back what this pack costs and no more. (Before version 14 only the net
 // lateness counted and every chain went off at once: a mild overload, each block a little late, took 1,200 blocks to
@@ -73,7 +77,7 @@ static const char KEPT[] = "insert_fx";
 enum { PERIOD_MS = 10000, TRACKS = 8, STOCK_TRACKS = 4, EXT_TRACKS = TRACKS - STOCK_TRACKS, SLOTS = 2, PLACES = TRACKS * SLOTS, WORDS = 8, FULL = 1024, TRACK_WORDS = 128, AMOUNT_MOST = 64 };
 enum { KEPT_VERSION = 3, KEPT_PLACE = 5 + WORDS, KEPT_V1_WORDS = 1 + STOCK_TRACKS * 4, KEPT_V2_WORDS = 1 + STOCK_TRACKS * 2 + STOCK_TRACKS * SLOTS * KEPT_PLACE,
        KEPT_WORDS = 1 + TRACKS * 2 + PLACES * KEPT_PLACE };
-enum { BLOCK_CYCLES = 590000, LATE_MOST = 32 * BLOCK_CYCLES, LATE_BLOCKS = 8, LATE_GAP = 640000, SHED_REST = 32, GAP = 8 * BLOCK_CYCLES, NEAR_CLIP = 1 << 30 };
+enum { BLOCK_CYCLES = 590000, LATE_MOST = 32 * BLOCK_CYCLES, LATE_SHED = 3 * BLOCK_CYCLES, SHED_REST = 32, GAP = 8 * BLOCK_CYCLES, NEAR_CLIP = 1 << 30 };
 enum { KEY_HELP = 0, MODE_TAPE = 2, SCREEN_TAPE = 27, TAP_MS = 350, KNOBS = 4, PRESS0 = 61, CLICK0 = 54, SAVE_MS = 400, OPEN_MS = 40, OPEN_MOST_MS = 1000 };
 enum { BLUE_K = 0, OCHRE_K = 1, GREY_K = 2, RED_K = 3, STEP = 1024, LIST_DETENTS = 1, AMOUNT_COARSE = 2 };
 
@@ -533,9 +537,9 @@ static volatile u32 most, total, timed, exact, trips, worst_gap, clear;
 static volatile int tripped;                            // a slot is faded out by the valve (the frame function keeps it)
 static volatile int shed[PLACES];                       // the valve faded this place out: the frame function sets and clears it
 static volatile u32 shed_asked;                         // the audio thread: one more slot should go
-static u32 late_bits[2];
+static volatile i32 late_most;                          // the most net lateness since the last gap line
 static volatile u32 gaps_over[5];                       // blocks whose gap passed 590K, 610K, 640K, 700K, 800K cycles, since the last line
-static int late_count, shed_rest;
+static int shed_rest;
 static u32 last_start;
 static i32 late;
 
@@ -614,7 +618,7 @@ static void forget(Slot* s) {
 static int watch(u32 now) {
     u32 gap = now - last_start;
     last_start = now;
-    if (gap > (u32)GAP) { late = 0; late_bits[0] = late_bits[1] = 0; late_count = 0; return 1; }
+    if (gap > (u32)GAP) { late = 0; return 1; }
     if (gap > worst_gap) worst_gap = gap;
     late += (i32)gap - (i32)BLOCK_CYCLES;
     if (late < 0) late = 0;
@@ -622,15 +626,11 @@ static int watch(u32 now) {
         if (gap > 610000u) { gaps_over[1] = gaps_over[1] + 1;
             if (gap > 640000u) { gaps_over[2] = gaps_over[2] + 1;
                 if (gap > 700000u) { gaps_over[3] = gaps_over[3] + 1; if (gap > 800000u) gaps_over[4] = gaps_over[4] + 1; } } } }
-    int is_late = gap > (u32)LATE_GAP;
-    int gone = (int)(late_bits[1] >> 31);
-    late_bits[1] = late_bits[1] << 1 | late_bits[0] >> 31;
-    late_bits[0] = late_bits[0] << 1 | (u32)is_late;
-    late_count += is_late - gone;
+    if (late > late_most) late_most = late;
     if (shed_rest) --shed_rest;                         // a slot is gliding off: let it go before asking again
-    else if (late_count >= (int)LATE_BLOCKS || late > (i32)LATE_MOST) {
+    else if (late > (i32)LATE_SHED) {
         shed_asked = shed_asked + 1;
-        late = 0; late_bits[0] = late_bits[1] = 0; late_count = 0; shed_rest = SHED_REST;
+        late = 0; shed_rest = SHED_REST;
     }
     return 0;
 }
@@ -1556,7 +1556,9 @@ static void say(u32 ms) {
         static u32 had[5];
         u32 g[5];
         for (int i = 0; i < 5; ++i) { u32 v = gaps_over[i]; g[i] = v - had[i]; had[i] = v; }
-        op1f_log(3, LOG_FILE, 9, "insert gaps: 590K %u 610K %u 640K %u 700K %u 800K %u widest %u", g[0], g[1], g[2], g[3], g[4], worst_gap);
+        i32 lm = late_most;
+        late_most = 0;
+        op1f_log(3, LOG_FILE, 9, "insert gaps: 590K %u 610K %u 640K %u 700K %u 800K %u widest %u net late most %d", g[0], g[1], g[2], g[3], g[4], worst_gap, (int)lm);
     }
     said_trips = shut;
     said_taps = taps;
