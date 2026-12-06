@@ -1371,6 +1371,8 @@ static int open_place(int p) {
 }
 
 // The valve's work on the display thread: the costliest slot still playing fades out at each ask of the audio thread.
+static int none_said;
+
 static void valve_frame() {
     static u32 seen;
     u32 asked = shed_asked;
@@ -1384,7 +1386,12 @@ static void valve_frame() {
         if (c > most_cost) { most_cost = c; best = p; }
     }
     ++trips;
-    if (best < 0) { op1f_log(2, LOG_FILE, 7, "insert valve: the blocks come late, and no slot of insert's is left playing"); return; }
+    if (best < 0) {                                     // said once until a slot fades or the valve opens: overloads that are not insert's last
+        if (!none_said) op1f_log(2, LOG_FILE, 7, "insert valve: the blocks come late, and no slot of insert's is left playing");
+        none_said = 1;
+        return;
+    }
+    none_said = 0;
     shed[best] = 1;
     tripped = 1;
     op1f_log(2, LOG_FILE, 7, "insert valve: the blocks come late: track %d slot %c %s faded out (%d cycles; insert most of late %u)", (best >> 1) + 1, 'A' + (best & 1),
@@ -1393,6 +1400,7 @@ static void valve_frame() {
 
 static void valve_open(u32 ms) {
     (void)ms;
+    none_said = 0;
     if (!tripped) return;
     int n = 0;
     for (int p = 0; p < PLACES; ++p) { n += shed[p] != 0; shed[p] = 0; }
