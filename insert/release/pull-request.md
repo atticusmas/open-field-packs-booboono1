@@ -20,7 +20,7 @@ This brings the entry from version 11 to 14. Besides the above: the FX OFF page 
 
 **Tested** on an OP-1 Field (1.7.3) with 8 tracks 18, fx train 28 and about 60 other packs:
 
-- base 58's code (a build of open-field main before release 0.39) and the released base 56: other packs' own pages (flamingo, smash, footage, laundromat, orbit) and, on base 56, insert's four-value page in their place
+- base 58 (release 0.39), the main build before it with the same `op1f_rack_page_show`, and the released base 56: other packs' own pages (flamingo, smash, footage, laundromat, orbit) and, on base 56, insert's four-value page in their place
 - the ten unit effects and their pages, T1 to T4 and tape + T1 to T4, the mode keys, kept settings across tape switches and restarts
 - heavy sessions up to 93 % audio load: insert at most about 150,000 cycles, no exception, the valve never acting where insert was not behind
 
