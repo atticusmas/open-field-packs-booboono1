@@ -5,12 +5,12 @@
       "date": "2026-12-06",
       "items": [
         "Other packs' effects in the list again, after the unit's: 8 of the 16 slots can hold one (the base's places); the others say NO PLACE.",
-        "With base 58, a pack's effect's own page opens from its slot (click its knob), its knobs working as on T3; help goes back. An effect without a page of its own keeps insert's four-value page.",
+        "With base 58, a pack's effect with a page of its own opens it from its slot (click its knob); help goes back. Others show insert's four-value page.",
         "A pack's effect's own settings beyond its four values (a shift layer, for instance) are kept with the tape, slot by slot, and come back with it.",
         "The synth and drum keys work again while insert's page is open (they were taken as knobs).",
-        "The list stays open: press and turn blue or ochre a little to open it, let go, then turn freely (one effect a detent) and click that knob to pick; help or another knob's click closes it with nothing changed.",
+        "The list stays open: press and turn blue or ochre to open it, let go, turn one effect a step, click that knob to pick; help or another knob closes it.",
         "The list passes over effects that do not fit the budget (or have no place): every detent lands on one you can pick.",
-        "The overload valve acts sooner (insert's blocks more than 3 blocks behind, where it was 32) and fades out only the costliest slot still playing, marked OVERLOAD, then the next only if the unit is still behind; turning a knob brings them back.",
+        "The overload valve acts sooner (3 blocks behind, where it was 32) and fades only the costliest slot still playing (OVERLOAD); a knob brings it back.",
         "A pick leaves room by what insert has really run of late, when that is more than its effects declare."
       ]
     },
