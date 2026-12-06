@@ -6,7 +6,7 @@ The pull request to open-field that adds `catalog/packs/insert.json` (a copy is 
 
 insert puts a chain of two effects on each tape track (1 to 4, and 5 to 8 with 8 tracks 18 or later): the unit's own effects (built and run as fx train builds its wagons, MIT, credited), other packs' effects through the rack, and a low-pass and a level of its own. The chain page opens with a help tap in tape mode, and each slot's effect page opens from it. With base 58, an effect that declares wagons shows its own page there through `op1f_rack_page_show` (named weak: on an older base insert shows the effect's four values); its settings beyond the four values (`OP1F_KEEP_HOSTED`) are kept with the tape. Source: https://github.com/booboono1/open-field-packs/tree/main/insert (manual, README, notes).
 
-This brings the entry from version 11 to 14. Besides the above: the FX OFF page shown when the current sound's own effect was off, a unit effect's words from a damaged tape held to range (version 11 could stop the unit at play), the synth and drum keys working over insert's pages, a list that stays open, and an overload valve that fades the costliest slot instead of all.
+This brings the entry from version 11 to 15. Besides the above: the FX OFF page shown when the current sound's own effect was off, a unit effect's words from a damaged tape held to range (version 11 could stop the unit at play), the synth and drum keys working over insert's pages, a list that stays open, an overload valve that fades the costliest slot instead of all, and with 8 tracks a list clear of the track numbers.
 
 **Firmware changes (8 places):**
 

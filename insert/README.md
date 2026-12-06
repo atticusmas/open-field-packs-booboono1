@@ -1,6 +1,6 @@
 # insert
 
-A chain of two effect slots on each of the OP-1 Field's tape tracks 1 to 4 (and 5 to 8 with Faust's 8 tracks 18), as an [open-field](https://github.com/LaP0573/open-field) pack for OS 1.7.3. A slot holds one of the unit's own effects, another pack's effect, or one of insert's own (low-pass, level). Version 14.
+A chain of two effect slots on each of the OP-1 Field's tape tracks 1 to 4 (and 5 to 8 with Faust's 8 tracks 18), as an [open-field](https://github.com/LaP0573/open-field) pack for OS 1.7.3. A slot holds one of the unit's own effects, another pack's effect, or one of insert's own (low-pass, level). Version 15.
 
 How to use it, for owners: [manual.md](manual.md). What changed: [changes.json](changes.json).
 

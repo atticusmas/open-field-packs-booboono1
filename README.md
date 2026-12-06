@@ -9,7 +9,7 @@ Unofficial: not affiliated with Teenage Engineering. Nothing of the firmware is 
 
 | Pack | What it is | Where it shows | Version | File |
 | --- | --- | --- | --- | --- |
-| [insert](#insert) | Two effect slots on each tape track: the unit's own effects, other packs' effects, a low-pass and a level | tape mode, a tap of help | 14 | [`insert.pack`](insert.pack) |
+| [insert](#insert) | Two effect slots on each tape track: the unit's own effects, other packs' effects, a low-pass and a level | tape mode, a tap of help | 15 | [`insert.pack`](insert.pack) |
 | [zooq](#zooq) | A four-band parametric EQ, one band on each knob | the effect lists of a synth, a drum or the master | 14 | [`zooq.pack`](zooq.pack) |
 
 ## insert
