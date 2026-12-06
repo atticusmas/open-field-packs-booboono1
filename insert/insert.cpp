@@ -1253,6 +1253,7 @@ static void paint_list(void* canvas, int track) {
     track_numbers(canvas, track);
     unsigned colour = list_knob == BLUE_K ? BLUE : OCHRE;
     op1f_paint_text(canvas, 468 - width_of("SLOT A", 1), 4, list_knob == BLUE_K ? "SLOT A" : "SLOT B", colour, 1);
+    int x0 = tracks_here() > STOCK_TRACKS ? 212 : 150;  // eight track numbers end near 205: the list starts right of them (version 14 ran over 6-8's marks)
     for (int row = -3; row <= 4; ++row) {               // from 36 down: clear of the eight track numbers (version 12 drew row -4 under them)
         int i = list_at + row;
         if (i < 0 || i >= list_count) continue;
@@ -1263,10 +1264,10 @@ static void paint_list(void* canvas, int track) {
         int room_ = !is_pack(type) || type == want[base].type || pack_room(base);
         int can = offered(type) && fits(base, type) && room_;
         unsigned c = !can ? DARK : row == 0 ? LIGHT : GREY;
-        if (row == 0) op1f_paint_box(canvas, 150, y - 4, 180, 20, colour);
-        op1f_paint_text(canvas, 160, y, name_of(type), c, 2);
+        if (row == 0) op1f_paint_box(canvas, x0, y - 4, 180, 20, colour);
+        op1f_paint_text(canvas, x0 + 10, y, name_of(type), c, 2);
         const char* group = !type ? "" : !offered(type) ? "NOT HERE" : !fits(base, type) ? "OVER BUDGET" : !room_ ? "NO PLACE" : is_pack(type) ? "PACK" : fx->stock >= 0 ? "UNIT" : "INSERT";
-        op1f_paint_text(canvas, 340, y + 4, group, DARK, 1);
+        op1f_paint_text(canvas, x0 + 190, y + 4, group, DARK, 1);
     }
     words(canvas, 240, 198, "CLICK: PICK   HELP: BACK", GREY, 1);
 }
