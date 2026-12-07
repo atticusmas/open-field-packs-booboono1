@@ -242,6 +242,42 @@ op1f_insert_fxon_drum_entry:
     JUMP (P0);
 .size op1f_insert_fxon_drum_entry, .-op1f_insert_fxon_drum_entry
 
+/* The master's question (0x8d50424c, its on byte 0x84a0156c). The effect pages ask it in place of the sound's when the
+ * mixer was the last mode, so a track's page opened from the tape after the mixer showed FX OFF (the owner, insert 15,
+ * 2026-12-06). The hook stands on its second instruction, the load of the byte's address into P1, after its LINK: so
+ * the answer 1 leaves through UNLINK. It answers 1 only for the pages' two asks (their return addresses, below): the
+ * mixer's save, switch and pick ask it too, and must keep the real answer. Only R0-R2, P0, P1 and ASTAT are written,
+ * all free in a function that takes nothing and whose next instruction writes P1.
+ */
+.text
+.align 2
+.global op1f_insert_fxon_master_entry
+.type op1f_insert_fxon_master_entry, STT_FUNC
+op1f_insert_fxon_master_entry:
+    P0.H = op1f_insert_fxon;
+    P0.L = op1f_insert_fxon;
+    R1 = [P0];
+    CC = R1 == 0;
+    IF CC JUMP .Lfom_go;
+    R1 = RETS;
+    R2.H = 0x8d51;                      /* after the page's ask at 0x8d516878 */
+    R2.L = 0x687c;
+    CC = R1 == R2;
+    IF CC JUMP .Lfom_yes;
+    R2.H = 0x8fc5;                      /* after the page's ask at 0x8fc563b8 */
+    R2.L = 0x63c0;
+    CC = R1 == R2;
+    IF CC JUMP .Lfom_yes;
+.Lfom_go:
+    P0.H = op1f_insert_room_fxon_master;
+    P0.L = op1f_insert_room_fxon_master;
+    JUMP (P0);
+.Lfom_yes:
+    R0 = 1;
+    UNLINK;
+    RTS;
+.size op1f_insert_fxon_master_entry, .-op1f_insert_fxon_master_entry
+
 .section .bss
 .balign 4
 .global op1f_insert_room_fxon_synth
@@ -249,6 +285,9 @@ op1f_insert_room_fxon_synth:
     .space 16
 .global op1f_insert_room_fxon_drum
 op1f_insert_room_fxon_drum:
+    .space 16
+.global op1f_insert_room_fxon_master
+op1f_insert_room_fxon_master:
     .space 16
 .global op1f_insert_fxon
 op1f_insert_fxon:

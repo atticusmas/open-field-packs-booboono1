@@ -1,24 +1,30 @@
 {
  "about": "A chain of two effect slots on each of the tape tracks 1 to 4, and 5 to 8 with 8 tracks: the unit's own effects (built as fx train builds its wagons; spring and mother with fx train), the packs' effects (the base's rack; their own pages with base 57) and insert's own (low-pass, level). In tape mode a short press of the help key opens the chain page; a slot's own page opens from it.",
  "name": "insert",
- "version": 15,
+ "version": 16,
  "interface": 1,
  "build": "build_track_insert",
  "sources": [
   "insert/insert.s",
   "insert/insert.cpp",
   "insert/insert_card.s",
+  "insert/insert_pictures.s",
   "insert/insert_table.s"
  ],
  "works_with": [],
  "serves": [],
  "exports": [],
- "pictures": [],
+ "pictures": [
+  {
+   "name": "insert.svg",
+   "file": "insert/insert.svg.make"
+  }
+ ],
  "card": {
   "level": 8,
   "frame": "insert_frame",
   "pick": null,
-  "pictures": false,
+  "pictures": true,
   "input": "insert_input",
   "asks": [
    {

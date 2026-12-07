@@ -9,14 +9,14 @@ Unofficial: not affiliated with Teenage Engineering. Nothing of the firmware is 
 
 | Pack | What it is | Where it shows | Version | File |
 | --- | --- | --- | --- | --- |
-| [insert](#insert) | Two effect slots on each tape track: the unit's own effects, other packs' effects, a low-pass and a level | tape mode, a tap of help | 15 | [`insert.pack`](insert.pack) |
+| [insert](#insert) | Two effect slots on each tape track: the unit's own effects, other packs' effects, a low-pass and a level | tape mode, a tap of help | 16 | [`insert.pack`](insert.pack) |
 | [zooq](#zooq) | A four-band parametric EQ, one band on each knob | the effect lists of a synth, a drum or the master | 14 | [`zooq.pack`](zooq.pack) |
 
 ## insert
 
-[![insert's chain page: track 6 (with 8 tracks), flamingo from another pack into the unit's delay](pictures/insert.png)](pictures/insert.png)
+[![insert's chain page: track 1, the unit's grid into insert's low-pass](pictures/insert.png)](pictures/insert.png)
 
-A chain of two effects on each of tape tracks 1 to 4, like an insert chain in a mixer. The sound of the track goes through slot A, then slot B. A slot holds one of the unit's own effects (delay, grid, punch, phone, nitro, cwo, terminal, spring, mother, fazer), another pack's effect (with its own page from base 58), or insert's own low-pass or level. With 8 tracks, tracks 5 to 8 too. In tape mode, tap **help** for the chain page of the selected track. **T1** to **T4** pick the track.
+A chain of two effects on each of tape tracks 1 to 4, like an insert chain in a mixer. The sound of the track goes through slot A, then slot B. A slot holds one of the unit's own effects (delay, grid, punch, phone, nitro, cwo, terminal, spring, mother, fazer), another pack's effect (with its own page from base 58), or insert's own low-pass or level. With 8 tracks, tracks 5 to 8 too. In tape mode, tap **help** for the chain page of the selected track. **T1** to **T4** pick the track. The pages are in the unit's own look: its font, its effect list and its effect pages' corners, put together on the unit from its own pictures.
 
 |  | Blue | Ochre | Grey | Red |
 | --- | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ A chain of two effects on each of tape tracks 1 to 4, like an insert chain in a 
 | Click | A's effect page | B's effect page | swap A and B | the chain off or on |
 | Shift + click | bypass A | bypass B | | amounts back to full |
 
-[![The list on slot A: the unit's effects, then other packs' (PACK)](pictures/insert-list.png)](pictures/insert-list.png)
+[![The list on slot A, in the unit's own list look: the unit's effects, then other packs'; those over the budget greyed](pictures/insert-list.png)](pictures/insert-list.png)
 
 - **An effect page:** the unit's own effects show their own page, as on a sound. Their four knobs set the track's slot, not your sounds. Other packs' effects with a page of their own show it (base 58 or later); the rest show their four values. Low-pass and level get a page of their own (below). A tap of help goes back to the chain.
 - **The budget:** insert keeps all its slots under about a quarter of the processor. The chain page shows the cost. An effect that would go past it is greyed out in the list.

@@ -1,6 +1,6 @@
 # insert
 
-A chain of two effect slots on each of the OP-1 Field's tape tracks 1 to 4 (and 5 to 8 with Faust's 8 tracks 18), as an [open-field](https://github.com/LaP0573/open-field) pack for OS 1.7.3. A slot holds one of the unit's own effects, another pack's effect, or one of insert's own (low-pass, level). Version 15.
+A chain of two effect slots on each of the OP-1 Field's tape tracks 1 to 4 (and 5 to 8 with Faust's 8 tracks 18), as an [open-field](https://github.com/LaP0573/open-field) pack for OS 1.7.3. A slot holds one of the unit's own effects, another pack's effect, or one of insert's own (low-pass, level). Version 16.
 
 How to use it, for owners: [manual.md](manual.md). What changed: [changes.json](changes.json).
 
@@ -36,6 +36,7 @@ The difference goes into the sums (`sum += wet - dry`). Near full scale, the sum
 - Insert's function goes in the tape controller's screen word.
 - Five 8-byte hooks in the page's update (`insert.s`, `profile.json`) point its reads of a sound's words, type and meters at the slot's own.
 - A knob turn moves the slot's words, by the effect's own knob rows.
+- An effect page asks whether its effect is on, to draw the unit's FX OFF over it. Which question it asks follows the last instrument mode: the synth's (`0x8d5042a8`), the drum's (`0x8d504278`), or the master's (`0x8d50424c`) after the mixer. Three 8-byte hooks, one in each question, answer "on" while insert shows a track's page. The master's hook (`0x8d504250`, inside its question) answers so only for the page's two asks (from `0x8d516878` and `0x8fc563b8`): the mixer's own asks of the master's question are left alone.
 
 **Spring and mother** compute their state's address from an immediate. fx train replaces those three loads with stubs that read two words of its own, and insert sets those words around its own call, as fx train does for a wagon.
 
@@ -63,6 +64,16 @@ Every slot with an effect counts, bypassed or not. A pick past the budget is ref
 
 - A pack effect's words hold its values and a 16-bit sum of its name. It is found by its number while the name matches, else by name.
 - Version 2 (the same for four tracks) is read into tracks 1 to 4, version 1 (one slot per track) into their slot A.
+
+## The page's look
+
+Insert's pages are drawn in the unit's own look: its font, its effect list and the corners of its effect pages. One picture of insert's is put together on the unit from the unit's own `delay.svg` (open-field's picture instructions, of the second kind): the chain, the list and a slot's page are groups in it, shown or hidden by the code, and every word is set in the unit's own letters on a place of insert's. Nothing of the unit's pictures is in the pack or in this repository. If the picture cannot be made, the pages are painted as in version 15.
+
+`insert/insert.svg.make` and `insert/insert_face.h` are made by `insert/tools/insert_face.py`, from a copy of the unit's own `content/display` (named in `UNIT_DISPLAY`) and an open-field checkout (in `OPEN_FIELD`). Its layout check, `insert/tools/test_insert_face.py`, asks for clear gaps between every word, bar and frame. `insert/tools/make_insert.sh` makes the picture, its directory and the pack in one go:
+
+    UNIT_DISPLAY=~/op1-display sh insert/tools/make_insert.sh ~/open-field out
+
+The made files are kept here, so `build.py` alone builds the pack, with no copy of the unit's pictures.
 
 ## Tracks 5 to 8
 

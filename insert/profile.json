@@ -67,6 +67,13 @@
    "sum": "0x607755c1",
    "group": "insert",
    "name": "The same question of the drum (0x84a0155c + slot): its first load (R1 = 0x84a0155c)."
+  },
+  {
+   "address": "0x8d504250",
+   "length": 8,
+   "sum": "0x43b9b6d5",
+   "group": "insert",
+   "name": "The master's question whether its effect is on (its on byte, 0x84a0156c), which every effect page asks in place of the sound's when the mixer was the last mode: its load of the byte's address into P1, after its LINK. Other callers: the mixer's save, its switch and its pick."
   }
  ],
  "image": [],
@@ -139,6 +146,14 @@
      "room": "op1f_insert_room_fxon_drum",
      "copies": 8,
      "does": "The same for the drum's question."
+    },
+    {
+     "address": "0x8d504250",
+     "form": "jump",
+     "target": "op1f_insert_fxon_master_entry",
+     "room": "op1f_insert_room_fxon_master",
+     "copies": 8,
+     "does": "While insert shows a tape track's stock page and the question comes from an effect page's two asks, the master's question whether its effect is on answers 1, so the page never shows the master's FX OFF over the track's effect; else the load as it was."
     }
    ]
   }

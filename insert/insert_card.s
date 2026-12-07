@@ -22,11 +22,11 @@ op1f_card_insert_level:
 .global op1f_card_insert
 .type op1f_card_insert, STT_OBJECT
 op1f_card_insert:
-    .long 0x44524143, 64, 8, 15
+    .long 0x44524143, 64, 8, 16
     .ascii "insert"
     .fill 10, 1, 0
     .long insert_frame
-    .long 0
+    .long op1f_art_insert
     .long 0
     .long insert_input
     .long 0

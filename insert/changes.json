@@ -1,6 +1,16 @@
 {
   "changes": [
     {
+      "version": 16,
+      "date": "2026-12-06",
+      "items": [
+        "Every page in the unit's own look: its font, its effect list (names, cursor and slider as on a sound's list) and its effect pages' corners for a slot's page. The page is put together on the unit from its own delay.svg; nothing of the unit's is in the pack. A look change only: knobs, gestures, sound and what is kept are as in 15.",
+        "The chain page laid out with clear gaps: the cost and the chain's amount clear of the cards and the track marks.",
+        "The page costs less to draw: about 135 microseconds a frame on average, where 15 took about 423.",
+        "A unit effect's page opened from the tape after a visit to the mixer no longer shows FX OFF over the track's effect (the pages ask the master's question after the mixer; a ninth change answers it for them)."
+      ]
+    },
+    {
       "version": 15,
       "date": "2026-12-06",
       "items": [

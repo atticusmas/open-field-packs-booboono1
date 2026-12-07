@@ -18,6 +18,7 @@ op1f_boot_table:
     .long 0x00080014, 0x8d515552, op1f_insert_fxmeter_entry, 0x67548250, op1f_insert_room_meter    /* While insert shows a tape track's stock page, the track's meter table less the firmware's is added to P5, so the page draws the track's meters; then the load as it was. */
     .long 0x00080014, 0x8d5042a8, op1f_insert_fxon_synth_entry, 0x306e025e, op1f_insert_room_fxon_synth    /* While insert shows a tape track's stock page, the synth's question whether its effect is on answers 1, so the page never shows the sound's FX OFF over the track's effect; else the load as it was. */
     .long 0x00080014, 0x8d504278, op1f_insert_fxon_drum_entry, 0x607755c1, op1f_insert_room_fxon_drum    /* The same for the drum's question. */
+    .long 0x00080014, 0x8d504250, op1f_insert_fxon_master_entry, 0x43b9b6d5, op1f_insert_room_fxon_master    /* While insert shows a tape track's stock page and the question comes from an effect page's two asks, the master's question whether its effect is on answers 1, so the page never shows the master's FX OFF over the track's effect; else the load as it was. */
 .size op1f_boot_table, .-op1f_boot_table
 .global op1f_boot_table_end
 .type op1f_boot_table_end, STT_OBJECT

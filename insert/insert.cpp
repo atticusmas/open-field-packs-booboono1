@@ -50,6 +50,7 @@
 #include "fx.h"
 #include "fx_lowpass.h"
 #include "fx_level.h"
+#include "insert_face.h"
 
 // The effects by number: a tape keeps an effect by its number here, so add new ones at the end. LIST is the order the
 // owner sees them in.
@@ -1322,14 +1323,351 @@ static void paint_own(void* canvas, int track) {
     words(canvas, 240, 198, "HELP: BACK TO THE CHAIN", DARK, 1);
 }
 
-// The mark on the tape screen (27 in every tape style), right of the selected track's number, where nothing is drawn.
-// FX and a box a track, lit where its chain plays, red for the selected track; only while a chain plays. With 8 tracks,
-// two rows of four: 1 to 4 on top, 5 to 8 under them.
-static void mark(void* canvas, int track) {
+
+static u32 divided(u32 n, u32 d);
+
+// ---------------------------------------------------------------- the pages in the unit's own look (version 16)
+//
+// One picture of insert's own, insert.svg, put together on the unit from its own delay.svg (tools/insert_face.py): three
+// views (vc the chain, vl the list, vo a slot's page), each a group shown or hidden; every word is the unit's own font, set
+// by op1f_text_set on a placeholder of the picture. A word that changes colour has a placeholder for each colour: the code
+// sets one and empties the other. Only what changed is set or shown (a cache of each part's last text and shown state),
+// so a frame where nothing changed calls nothing of the base. The bars and the tracks' marks are painted, and only from the
+// frame after the view they belong to was shown, since a picture's change is drawn at the next frame (os/display.md).
+// Without the picture (a unit whose delay.svg is not OS 1.7.3's) the page falls back to version 15's painting.
+
+static void* face_doc;
+static int face_asked, face_view = -1, face_view_drawn = -1;
+enum { FACE_TEXTS = 112, FACE_NODES = 12, FACE_TEXT_MOST = 47 };
+struct FaceText { const char* part; char last[FACE_TEXT_MOST + 1]; int set; };
+struct FaceNode { const char* id; void* node; int on; };
+static FaceText face_text[FACE_TEXTS];
+static FaceNode face_node[FACE_NODES];
+static int face_texts, face_nodes;
+
+static int same_id(const char* a, const char* b) {
+    if (a == b) return 1;
+    for (int i = 0; i < 24; ++i) { if (a[i] != b[i]) return 0; if (!a[i]) return 1; }
+    return 1;
+}
+
+static int same_text(const char* a, const char* b) {
+    for (int i = 0; i < FACE_TEXT_MOST; ++i) { if (a[i] != b[i]) return 0; if (!a[i]) return 1; }
+    return 1;
+}
+
+// A text set on a placeholder, only when it changed. `part` is a name of the picture, kept by pointer.
+static int face_put(const char* part, const char* s, unsigned align, int width = 0) {
+    FaceText* t = 0;
+    for (int i = 0; i < face_texts; ++i) if (same_id(face_text[i].part, part)) { t = &face_text[i]; break; }
+    if (!t) {
+        if (face_texts >= FACE_TEXTS) return 0;
+        t = &face_text[face_texts++];
+        t->part = part; t->set = 0;
+    }
+    if (t->set && same_text(t->last, s)) return 1;
+    if (!op1f_text_set(face_doc, part, s, width, align)) return 0;
+    int i = 0;
+    for (; i < FACE_TEXT_MOST && s[i]; ++i) t->last[i] = s[i];
+    t->last[i] = 0;
+    t->set = 1;
+    return 1;
+}
+
+// One of two colour twins shows `s`, the other nothing.
+static void face_twin(const char* on, const char* off, const char* s, unsigned align, int width = 0) {
+    face_put(off, "", align, width);
+    face_put(on, s, align, width);
+}
+
+static void face_show(const char* id, int on) {
+    FaceNode* n = 0;
+    for (int i = 0; i < face_nodes; ++i) if (same_id(face_node[i].id, id)) { n = &face_node[i]; break; }
+    if (!n) {
+        if (face_nodes >= FACE_NODES) return;
+        n = &face_node[face_nodes++];
+        n->id = id; n->node = op1f_node(face_doc, id); n->on = -1;
+    }
+    if (!n->node || n->on == on) return;
+    op1f_show(n->node, on);
+    n->on = on;
+}
+
+static const char* const T4L[4] = { "t4l0", "t4l1", "t4l2", "t4l3" };
+static const char* const T4D[4] = { "t4d0", "t4d1", "t4d2", "t4d3" };
+static const char* const T8L[8] = { "t8l0", "t8l1", "t8l2", "t8l3", "t8l4", "t8l5", "t8l6", "t8l7" };
+static const char* const T8D[8] = { "t8d0", "t8d1", "t8d2", "t8d3", "t8d4", "t8d5", "t8d6", "t8d7" };
+static const char* const ROW_BLUE[IF_ROWS] = { "r0", "r1", "r2", "rc", "r4", "r5", "r6", "r7" };
+static const char* const ROW_DARK[IF_ROWS] = { "d0", "d1", "d2", "rc", "d4", "d5", "d6", "d7" };
+static const char* const ROW_TAG[IF_ROWS] = { "g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7" };
+static const char* const CORNER_NAME[KNOBS] = { "on0", "on1", "on2", "on3" };
+static const char* const CORNER_VALUE[KNOBS] = { "ov0", "ov1", "ov2", "ov3" };
+static const unsigned CORNER_ALIGN[KNOBS] = { OP1F_LEFT, OP1F_LEFT, OP1F_RIGHT, OP1F_RIGHT };
+struct CardParts { const char *frame, *frame_dark, *letter, *kind, *name, *name_grey, *small, *small_grey, *amount, *value; };
+static const CardParts CARD_PARTS[SLOTS] = {
+    { "fa", "fad", "la", "ka", "na", "nag", "nas", "nasg", "aa", "va" },
+    { "fb", "fbd", "lb", "kb", "nb", "nbg", "nbs", "nbsg", "ab", "vb" } };
+
+static void face_lower(char* out, const char* s, int room) {   // the unit's font shows capitals as small letters anyway
+    int i = 0;
+    for (; i < room - 1 && s[i]; ++i) out[i] = s[i] >= 'A' && s[i] <= 'Z' ? (char)(s[i] + 32) : s[i];
+    out[i] = 0;
+}
+
+static void face_view_set(int v) {
+    face_show("vc", v == 0);
+    face_show("vl", v == 1);
+    face_show("vo", v == 2);
+    face_view = v;
+}
+
+static void face_tracks(int track) {
+    int here = tracks_here();
+    char n[2] = { 0, 0 };
+    for (int t = 0; t < TRACKS; ++t) {
+        n[0] = (char)('1' + t);
+        if (t < STOCK_TRACKS) face_twin(t == track && here == STOCK_TRACKS ? T4L[t] : T4D[t], t == track && here == STOCK_TRACKS ? T4D[t] : T4L[t], here == STOCK_TRACKS ? n : "", OP1F_CENTRE);
+        face_twin(t == track && here > STOCK_TRACKS ? T8L[t] : T8D[t], t == track && here > STOCK_TRACKS ? T8D[t] : T8L[t], here > STOCK_TRACKS && t < here ? n : "", OP1F_CENTRE);
+    }
+}
+
+static void face_track_marks(void* canvas, int track) {
+    int here = tracks_here();
+    for (int t = 0; t < here; ++t) {
+        int x = here > STOCK_TRACKS ? IF_MID8[t] : IF_MID4[t], half = here > STOCK_TRACKS ? 5 : 6;
+        op1f_paint_box(canvas, x - half, here > STOCK_TRACKS ? IF_MARK8_Y : IF_MARK4_Y, 2 * half, 2,
+                       !track_on(t) ? FAINT : tripped ? DARK : t == track ? RED : OCHRE);
+    }
+}
+
+static void face_card(int s, int p) {
+    const CardParts* c = &CARD_PARTS[s];
+    const Want* w = &want[p];
+    int type = slot_type(w->type);
+    const Effect* fx = &EFFECTS[is_pack(type) ? 0 : type];
+    int quiet = !w->type || w->bypass || over[p] || shed[p] || (is_pack(type) && !pack_slot[p]);
+    face_show(s ? "fb" : "fa", !quiet);
+    face_show(s ? "fbd" : "fad", quiet);
+    face_put(c->letter, s ? "b" : "a", OP1F_LEFT);
+    const char* kind = !w->type ? "" : is_pack(type) ? (pack_ready[p] ? "pack" : "pack: not ready") : fx->stock >= 0 ? "unit" : "insert";
+    if (w->bypass && w->type) kind = "bypass";
+    if (is_pack(type) && !pack_slot[p] && !over[p]) kind = "no place";
+    if (over[p] && w->type) kind = "over budget";
+    if (shed[p] && w->type) kind = "overload";
+    face_put(c->kind, kind, OP1F_RIGHT);
+    char name[24];
+    face_lower(name, name_of(type), sizeof name);
+    // the name in 25 px letters, or 15 px when that is wider than the card: measured once each time it changes
+    static char measured[SLOTS][24];
+    static int small[SLOTS], known[SLOTS];
+    if (!known[s] || !same_text(measured[s], name)) {
+        face_put(c->name, name, OP1F_LEFT);
+        small[s] = op1f_text_width(face_doc, c->name) > IF_NAME_ROOM;
+        int i = 0;
+        for (; i < 23 && name[i]; ++i) measured[s][i] = name[i];
+        measured[s][i] = 0;
+        known[s] = 1;
+    }
+    face_put(c->name, !small[s] && !quiet ? name : "", OP1F_LEFT);
+    face_put(c->name_grey, !small[s] && quiet ? name : "", OP1F_LEFT);
+    face_put(c->small, small[s] && !quiet ? name : "", OP1F_LEFT, IF_NAME_ROOM);
+    face_put(c->small_grey, small[s] && quiet ? name : "", OP1F_LEFT, IF_NAME_ROOM);
+    char n[8] = "";
+    if (w->type) put_number(n, (u32)((w->amount * 100) >> 6));
+    face_put(c->amount, w->type ? "amount" : "", OP1F_LEFT);
+    face_put(c->value, n, OP1F_RIGHT);
+}
+
+static void face_chain(int track) {
+    face_tracks(track);
+    int ok = track >= 0 && track < tracks_here();
+    face_put("only", ok ? "" : "tracks 1 to 4 only", OP1F_CENTRE);
+    face_put("lg60", "a amount", OP1F_CENTRE);
+    face_put("lg180", "b amount", OP1F_CENTRE);
+    face_put("lg300", "click: swap", OP1F_CENTRE);
+    face_put("lg420", "chain", OP1F_CENTRE);
+    face_put("hint", "click: its page   shift + click: bypass", OP1F_CENTRE);
+    face_put("hint2", "press and turn: pick", OP1F_CENTRE);
+    if (!ok) {
+        face_show("fa", 0); face_show("fad", 0); face_show("fb", 0); face_show("fbd", 0);
+        static const char* const OFF[] = { "la", "ka", "na", "nag", "nas", "nasg", "aa", "va", "lb", "kb", "nb", "nbg", "nbs", "nbsg", "ab", "vb",
+                                           "chn", "chng", "chv", "chvg", "cost", "costr", "over" };
+        for (unsigned i = 0; i < sizeof OFF / sizeof OFF[0]; ++i) face_put(OFF[i], "", OP1F_LEFT);
+        return;
+    }
+    const Chain* c = &chain[track];
+    char n[8];
+    if (c->on) put_number(n, (u32)((c->amount * 100) >> 6));
+    face_twin(c->on ? "chn" : "chng", c->on ? "chng" : "chn", "chain", OP1F_RIGHT);
+    face_twin(c->on ? "chv" : "chvg", c->on ? "chvg" : "chv", c->on ? n : "off", OP1F_RIGHT);
+    {   // the budget: what all tracks' slots cost, in thousands of cycles a block
+        char line[32], *q = line;
+        const char* head = "cost ";
+        while (*head) *q++ = *head++;
+        int k_now = 0;
+        for (int acc = cost_now(-1); acc >= 1000; acc -= 1000) ++k_now;      // thousands, with no division
+        q = put_number(q, (u32)k_now);
+        const char* tail = "k / 145k";
+        while (*tail) *q++ = *tail++;
+        *q = 0;
+        int hot = cost_now(-1) > BUDGET - 20000;
+        face_twin(hot ? "costr" : "cost", hot ? "cost" : "costr", line, OP1F_LEFT);
+    }
+    face_put("over", tripped ? "overload: turn a knob" : "", OP1F_LEFT);
+    face_card(0, track * SLOTS);
+    face_card(1, track * SLOTS + 1);
+}
+
+static void face_chain_paint(void* canvas, int track) {
+    face_track_marks(canvas, track);
+    if (track < 0 || track >= tracks_here()) return;
+    for (int s = 0; s < SLOTS; ++s) {
+        int p = track * SLOTS + s;
+        const Want* w = &want[p];
+        if (!w->type) continue;
+        int type = slot_type(w->type);
+        int quiet = w->bypass || over[p] || shed[p] || (is_pack(type) && !pack_slot[p]);
+        bar_at(canvas, IF_BAR[s][0], IF_BAR[s][1], IF_BAR[s][2], w->amount, AMOUNT_MOST, quiet ? DARK : s ? OCHRE : BLUE);
+    }
+}
+
+static void face_list(int track) {
+    char n[2] = { (char)('1' + (track < 0 ? 0 : track)), 0 };
+    face_put("Lt", "track", OP1F_LEFT);
+    face_put("Lh1", "click: pick", OP1F_LEFT);
+    face_put("Lh2", "help: back", OP1F_LEFT);
+    face_put("Ln", n, OP1F_LEFT);
+    face_twin(list_knob == BLUE_K ? "Lsa" : "Lsb", list_knob == BLUE_K ? "Lsb" : "Lsa", list_knob == BLUE_K ? "slot a" : "slot b", OP1F_LEFT);
+    int base = track * SLOTS + (list_knob == BLUE_K ? 0 : 1);
+    for (int r = 0; r < IF_ROWS; ++r) {
+        int i = list_at + r - IF_CUR_ROW;
+        const char* name = "";
+        const char* tag = "";
+        int can = 1;
+        char low[24];
+        if (i >= 0 && i < list_count) {
+            int type = list_types[i];
+            int room_ = !is_pack(type) || type == want[base].type || pack_room(base);
+            can = offered(type) && fits(base, type) && room_;
+            face_lower(low, name_of(type), sizeof low);
+            name = low;
+            tag = !type || can ? "" : !offered(type) ? "not here" : !fits(base, type) ? "over budget" : "no place";
+        }
+        if (r == IF_CUR_ROW) face_put(ROW_BLUE[r], name, OP1F_LEFT);
+        else face_twin(can ? ROW_BLUE[r] : ROW_DARK[r], can ? ROW_DARK[r] : ROW_BLUE[r], name, OP1F_LEFT);
+        face_put(ROW_TAG[r], tag, OP1F_LEFT);
+    }
+    // the slider: the bar's share of the list is the rows' share, placed by the cursor's place in the list
+    static int last_at = -1, last_count = -1;
+    if (list_at != last_at || list_count != last_count) {
+        last_at = list_at; last_count = list_count;
+        static const char LBAR[] = "Lbar";
+        face_show(LBAR, 1);
+        void* bar = 0;
+        for (int i = 0; i < face_nodes; ++i) if (same_id(face_node[i].id, LBAR)) bar = face_node[i].node;
+        const int top0 = IF_SLIDE_TOP >> 10, span = (IF_SLIDE_BOT - IF_SLIDE_TOP) >> 10;     // pixels
+        if (bar && list_count > 0) {
+            int len = list_count <= IF_ROWS ? span : (int)divided((u32)(span * IF_ROWS), (u32)list_count);
+            if (len < 8) len = 8;
+            int top = list_count > 1 ? (int)divided((u32)((span - len) * list_at), (u32)(list_count - 1)) : 0;
+            int sy = (int)divided((u32)len << 10, (u32)span);           // y' = sy y + ty, in 1024ths
+            int ty = (top0 + top) * 1024 - sy * top0;
+            const int m[9] = { 1024, 0, 0, 0, sy, 0, 0, ty, 1024 };
+            op1f_move(bar, m);
+        }
+    }
+}
+
+static void face_own(int track) {
+    int p = view_place;
+    const Want* w = &want[p];
+    char cap[24], *q = cap;
+    const char* a = "track ";
+    while (*a) *q++ = *a++;
+    *q++ = (char)('1' + (p >> 1));
+    a = (p & 1) ? " slot b" : " slot a";
+    while (*a) *q++ = *a++;
+    *q = 0;
+    face_put("ocap", cap, OP1F_CENTRE);
+    char name[24], label[17];
+    const char* names[KNOBS] = { "", "", "", "" };
+    const char* values[KNOBS] = { "", "", "", "" };
+    char vals[KNOBS][8];
+    const char* msg = "";
+    if (is_pack(w->type)) {
+        const Op1fRackEntry* en = rack_entry((unsigned)(w->type - PACK0));
+        face_lower(name, name_of(w->type), sizeof name);
+        if (!pack_usable(en)) msg = "not on this unit";
+        else {
+            static char labels[KNOBS][17];
+            for (unsigned i = 0; i < en->effect->count && i < (unsigned)KNOBS; ++i) {
+                const Op1fParam* pa = &en->effect->params[i];
+                int v = pa->low + (int)(w->words[i] >> 16);
+                if (v < 0) { vals[i][0] = '-'; put_number(vals[i] + 1, (u32)-v); } else put_number(vals[i], (u32)v);
+                values[i] = vals[i];
+                face_lower(labels[i], pa->name, 17);
+                names[i] = labels[i];
+            }
+            if (!pack_ready[p]) msg = "not ready: passes the sound";
+        }
+    } else {
+        const Effect* fx = &EFFECTS[effect_of(w->type)];
+        face_lower(name, fx->name, sizeof name);
+        if (fx->label_a) {
+            face_lower(label, fx->label_a, sizeof label);
+            static char la[17]; for (int i = 0; i < 17; ++i) la[i] = label[i];
+            names[0] = la;
+            put_number(vals[0], (u32)(fx->show_a ? fx->show_a(w->a) : w->a));
+            values[0] = vals[0];
+        }
+        if (fx->label_b) {
+            static char lb[17];
+            face_lower(lb, fx->label_b, sizeof lb);
+            names[1] = lb;
+            put_number(vals[1], (u32)w->b);
+            values[1] = vals[1];
+        }
+    }
+    face_put("oname", name, OP1F_CENTRE);
+    face_put("omsg", msg, OP1F_CENTRE);
+    face_put("ohint", msg[0] ? "" : "help: back to the chain", OP1F_CENTRE);     // one bottom line: the message in the hint's place
+    for (int k = 0; k < KNOBS; ++k) {
+        face_put(CORNER_NAME[k], names[k], CORNER_ALIGN[k]);
+        face_put(CORNER_VALUE[k], values[k], CORNER_ALIGN[k]);
+    }
+}
+
+// insert's picture, made at the first ask (0: none; the base's blank page and version 15's painting then). Made with
+// the chain's view set, so a page that comes up shows no other view's parts in its first frame.
+static void* face_get() {
+    if (!face_asked) {
+        face_asked = 1;
+        face_doc = op1f_picture(&op1f_card_insert, "insert.svg");
+        if (face_doc) face_view_set(0);
+    }
+    return face_doc;
+}
+
+// The picture set for the view to show: before the page is asked for (so its first frame is whole) and every frame it shows.
+static void face_update(int track) {
+    int v = view == VIEW_OWN ? 2 : list_knob >= 0 ? 1 : 0;
+    if (v != face_view) face_view_set(v);
+    if (v == 0) face_chain(track); else if (v == 1) face_list(track); else face_own(track);
+}
+
+// The page for this frame: the picture's view, and what is painted over it from the frame after that view was shown.
+static void face_frame(const Op1fFrame* now, int track) {
+    face_update(track);
+    if (now->canvas && face_view_drawn == face_view && face_view == 0) face_chain_paint(now->canvas, track);
+    face_view_drawn = face_view;
+}
+
+// The tape screen's mark (version 15's place and boxes): 'fx' in strokes of ours beside the tracks' boxes.
+static void face_mark(void* canvas, int track) {
     int on = 0, here = tracks_here();
     for (int t = 0; t < here; ++t) on |= track_on(t);
     if (!on) return;
-    op1f_paint_text(canvas, MARK_X, MARK_Y, "FX", tripped ? RED : GREY, 1);
+    op1f_paint_mask(canvas, MARK_X - 2, MARK_Y - 2, IF_FX_W, IF_FX_H, IF_FX, IF_FX_W, tripped ? RED : GREY);
     for (int t = 0; t < here; ++t) {
         unsigned c = !track_on(t) ? DARK : tripped ? DARK : t == track ? RED : OCHRE;
         op1f_paint_box(canvas, MARK_X + 16 + (t & 3) * 10, MARK_Y + (t >> 2) * 9, 7, 7, c);
@@ -1722,7 +2060,8 @@ extern "C" void insert_frame(const Op1fFrame* now) {
     if (wish && (now->page == &op1f_card_insert || now->ms - wish_ms > (u32)OPEN_MOST_MS)) wish = 0;
     if (wish && now->mode == (u32)MODE_TAPE && now->ms - asked_ms >= (u32)OPEN_MS) {
         asked_ms = now->ms;
-        op1f_page_show(&op1f_card_insert, 0, 0);        // the base's blank page, painted each frame
+        if (face_get()) face_update(SELECTED_TRACK);    // the view set before the page comes up
+        op1f_page_show(&op1f_card_insert, face_get(), 0);   // insert's picture; without one the base's blank page, painted each frame
     }
     if (now->page != &op1f_card_insert) {               // the page is away: nothing is held, no list
         for (int k = 0; k < KNOBS; ++k) held[k] = 0;
@@ -1852,10 +2191,12 @@ extern "C" void insert_frame(const Op1fFrame* now) {
     if (view == VIEW_OWN && now->page == &op1f_card_insert && !slot_type(want[view_place].type)) view = VIEW_CHAIN;
     hosted_page(view == VIEW_OWN && ours && now->mode == (u32)MODE_TAPE ? view_place : -1, now->ms);
     tape_keep(now->ms);
-    if (now->page == &op1f_card_insert && now->canvas) {
+    if (now->page == &op1f_card_insert && face_get()) {
+        face_frame(now, track);
+    } else if (now->page == &op1f_card_insert && now->canvas) {
         if (view == VIEW_OWN) paint_own(now->canvas, track);
         else if (list_knob >= 0) paint_list(now->canvas, track);
         else paint_chain(now->canvas, track);
-    } else if (!now->page && now->canvas && now->mode == (u32)MODE_TAPE && now->screen == (u32)SCREEN_TAPE) mark(now->canvas, track);
+    } else if (!now->page && now->canvas && now->mode == (u32)MODE_TAPE && now->screen == (u32)SCREEN_TAPE) face_mark(now->canvas, track);
     say(now->ms);
 }
